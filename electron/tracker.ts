@@ -859,56 +859,17 @@ export class TrackerClient {
   }
 
   async getChangelog(issueKey: string): Promise<TrackerChangelogEvent[]> {
-    const events = await this.paged<TrackerChangelogEvent>(changelogPath(issueKey), 30);
-    return uniqueChangelog(events);
+    return this.readChangelog(issueKey, { cap: 30 });
   }
 
-  /** Newest pages first. Stops once a page contains an event older than `sinceMs`. */
+  /** Changes at or after `sinceMs`. Older pages are not requested. */
   async getChangelogSince(issueKey: string, sinceMs: number): Promise<TrackerChangelogEvent[]> {
-    const path = changelogPath(issueKey);
-    const meta: { totalPages?: number } = {};
-    const first = await this.request<TrackerChangelogEvent[]>(path, {
-      query: { perPage: LIST_PAGE_SIZE, page: 1 },
-      retries: 5,
-      meta,
+    if (!Number.isFinite(sinceMs)) return this.getChangelog(issueKey);
+    const events = await this.readChangelog(issueKey, { afterId: changelogIdBefore(sinceMs), cap: 40 });
+    return events.filter((event) => {
+      const at = Date.parse(event.updatedAt || '');
+      return !Number.isFinite(at) || at >= sinceMs;
     });
-    const page1 = first || [];
-    const total = meta.totalPages && meta.totalPages > 0 ? meta.totalPages : page1.length < LIST_PAGE_SIZE ? 1 : 30;
-    const items: TrackerChangelogEvent[] = [];
-    const consume = (batch: TrackerChangelogEvent[]) => {
-      items.push(...batch);
-      return batch.some((event) => {
-        const at = Date.parse(event.updatedAt || '');
-        return Number.isFinite(at) && at < sinceMs;
-      });
-    };
-    if (changelogOrder(page1) === 'oldest-first' && total > 1) {
-      for (let page = total; page >= 1; page -= 1) {
-        const batch =
-          page === 1
-            ? page1
-            : (await this.request<TrackerChangelogEvent[]>(path, {
-                query: { perPage: LIST_PAGE_SIZE, page },
-                retries: 5,
-              })) || [];
-        if (consume(batch)) break;
-        if (page > 1) await pauseableWait(120);
-      }
-    } else {
-      const crossed = consume(page1);
-      if (!crossed && page1.length === LIST_PAGE_SIZE) {
-        for (let page = 2; page <= total; page += 1) {
-          const batch =
-            (await this.request<TrackerChangelogEvent[]>(path, {
-              query: { perPage: LIST_PAGE_SIZE, page },
-              retries: 5,
-            })) || [];
-          if (consume(batch) || batch.length < LIST_PAGE_SIZE) break;
-          await pauseableWait(120);
-        }
-      }
-    }
-    return uniqueChangelog(items);
   }
 
   /**
@@ -916,58 +877,46 @@ export class TrackerClient {
    * A missing or rejected field is an empty history, not a failed summary.
    */
   async getFieldChangelog(issueKey: string, field: string): Promise<TrackerChangelogEvent[]> {
-    const path = changelogPath(issueKey);
-    const meta: { totalPages?: number } = {};
-    const query = { perPage: LIST_PAGE_SIZE, page: 1, field };
-    let first: TrackerChangelogEvent[] = [];
     try {
-      first =
-        (await this.request<TrackerChangelogEvent[]>(path, {
-          query,
-          retries: 5,
-          meta,
-        })) || [];
+      return await this.readChangelog(issueKey, { field, cap: 20 });
     } catch (error) {
       if (isTrackerStopped(error)) throw error;
       const message = error instanceof Error ? error.message : '';
       if (/^Tracker API (400|404|422)\b/.test(message)) return [];
       throw error;
     }
-    const total = meta.totalPages && meta.totalPages > 0 ? meta.totalPages : first.length < LIST_PAGE_SIZE ? 1 : 20;
-    const items = [...first];
-    const last = Math.min(total, 20);
-    for (let page = 2; page <= last; page += 1) {
+  }
+
+  /**
+   * Changelog ignores `page` and continues after `id`.
+   * A full page carries `Link: rel="next"`; the page after the last one is short.
+   */
+  private async readChangelog(
+    issueKey: string,
+    options: { afterId?: string; field?: string; cap: number },
+  ): Promise<TrackerChangelogEvent[]> {
+    const path = changelogPath(issueKey);
+    const items: TrackerChangelogEvent[] = [];
+    const seen = new Set<string>();
+    let cursor = options.afterId || '';
+    for (let page = 0; page < options.cap; page += 1) {
+      const meta: { nextCursor?: string | null } = {};
       const batch =
         (await this.request<TrackerChangelogEvent[]>(path, {
-          query: { perPage: LIST_PAGE_SIZE, page, field },
+          query: { perPage: LIST_PAGE_SIZE, id: cursor || undefined, field: options.field },
           retries: 5,
+          meta,
         })) || [];
+      if (batch.length === 0) break;
       items.push(...batch);
-      if (batch.length < LIST_PAGE_SIZE) break;
+      const tail = batch.length === LIST_PAGE_SIZE ? batch[batch.length - 1]?.id : undefined;
+      const next = meta.nextCursor || (tail != null ? String(tail) : '');
+      if (!next || seen.has(next)) break;
+      seen.add(next);
+      cursor = next;
       await pauseableWait(120);
     }
     return uniqueChangelog(items);
-  }
-
-  private async paged<T>(path: string, cap: number): Promise<T[]> {
-    const meta: { totalPages?: number } = {};
-    const first = await this.request<T[]>(path, { query: { perPage: LIST_PAGE_SIZE, page: 1 }, retries: 5, meta });
-    const items = [...(first || [])];
-    const total = meta.totalPages && meta.totalPages > 0 ? meta.totalPages : first && first.length === LIST_PAGE_SIZE ? cap : 1;
-    const pages: number[] = [];
-    if (total <= cap) {
-      for (let page = 2; page <= total; page += 1) pages.push(page);
-    } else {
-      for (let page = 2; page <= 6; page += 1) pages.push(page);
-      for (let page = Math.max(7, total - (cap - 6)); page <= total; page += 1) pages.push(page);
-    }
-    for (const page of pages) {
-      const batch = await this.request<T[]>(path, { query: { perPage: LIST_PAGE_SIZE, page }, retries: 5 });
-      items.push(...(batch || []));
-      if (!batch || batch.length < LIST_PAGE_SIZE) break;
-      await pauseableWait(120);
-    }
-    return items;
   }
 }
 
@@ -1029,14 +978,11 @@ function uniqueChangelog(events: TrackerChangelogEvent[]): TrackerChangelogEvent
   });
 }
 
-function changelogOrder(events: TrackerChangelogEvent[]): 'newest-first' | 'oldest-first' | 'unknown' {
-  const times = events
-    .map((event) => Date.parse(event.updatedAt || ''))
-    .filter((value) => Number.isFinite(value));
-  if (times.length < 2) return 'unknown';
-  if (times[0] > times[times.length - 1]) return 'newest-first';
-  if (times[0] < times[times.length - 1]) return 'oldest-first';
-  return 'unknown';
+/** Changelog id is an ObjectId. One just before `sinceMs` skips every older page. */
+function changelogIdBefore(sinceMs: number): string {
+  const seconds = Math.floor(sinceMs / 1000) - 1;
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  return `${seconds.toString(16).padStart(8, '0')}ffffffffffffffff`;
 }
 
 export type TrackerChangelogEvent = {
