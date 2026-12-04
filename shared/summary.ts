@@ -120,6 +120,8 @@ export type SummaryRow = {
   boardLabel?: string;
   boardColor?: string;
   columns: SummaryColumnTime[];
+  /** Lifetime column hours were read. Absent until «Статистика» is opened. */
+  hoursLoaded?: boolean;
   shuffles: SummaryShuffle[];
   emphasizeTesting: boolean;
   emphasizeWork: boolean;

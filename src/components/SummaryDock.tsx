@@ -335,11 +335,16 @@ export default function SummaryDock(props: {
     try {
       const report = await window.api.buildSummary({ ...request, fresh: true, epoch });
       if (epoch !== epochRef.current || !report) return;
-      setRows(report.rows);
-      setFormedAt(report.formedAt);
-      setRequests(report.requests);
-      const bounds = periodBounds(period);
-      setCoverage({ from: bounds.from, to: bounds.to, complete: true });
+      const slice = await window.api.openSummary(request);
+      if (epoch !== epochRef.current) return;
+      if (slice) applySlice(slice);
+      else {
+        setRows(report.rows);
+        setFormedAt(report.formedAt);
+        setRequests(report.requests);
+        const bounds = periodBounds(period);
+        setCoverage({ from: bounds.from, to: bounds.to, complete: true });
+      }
       props.onCached?.();
     } catch (err) {
       if (epoch !== epochRef.current) return;
@@ -438,6 +443,15 @@ export default function SummaryDock(props: {
     } finally {
       setRefreshingKey((current) => (current === row.key ? null : current));
     }
+  }
+
+  async function loadHours(row: SummaryRow) {
+    const request = summaryRequest();
+    if (!request || row.boardLocalId == null) return;
+    const columns = await window.api.loadSummaryHours(request, row.key, row.boardLocalId);
+    setRows((prev) =>
+      prev.map((item) => (item.key === row.key ? { ...item, columns, hoursLoaded: true } : item)),
+    );
   }
 
   async function refreshRow(row: SummaryRow) {
@@ -765,6 +779,7 @@ export default function SummaryDock(props: {
               onPickEpic={setEpicKey}
               refreshing={refreshingKey === row.key}
               onRefresh={() => void refreshRow(row)}
+              onLoadHours={() => loadHours(row)}
               people={props.participants}
               roleBusy={refreshingKey === row.key}
               onAssignRole={(role, person) => void assignRole(row, role, person)}
@@ -1279,6 +1294,7 @@ function SummaryCard(props: {
   onPickEpic: (key: string) => void;
   refreshing: boolean;
   onRefresh: () => void;
+  onLoadHours: () => Promise<void>;
   people: Developer[];
   roleBusy: boolean;
   onAssignRole: (role: IssueRole, person: Developer | null) => void;
@@ -1336,7 +1352,19 @@ function SummaryCard(props: {
       return;
     }
     setStoryPart(part);
-    if (part === 'stats') return;
+    if (part === 'stats') {
+      if (row.hoursLoaded) return;
+      setStoryBusy(true);
+      setStoryFailed(false);
+      try {
+        await props.onLoadHours();
+      } catch {
+        setStoryFailed(true);
+      } finally {
+        setStoryBusy(false);
+      }
+      return;
+    }
     const cached = readIssueStory(row.key);
     if (cached) {
       setStory(cached);
@@ -1561,12 +1589,20 @@ function SummaryCard(props: {
               </button>
             ))}
           </div>
-          {storyBusy && storyPart && storyPart !== 'stats' && (
+          {storyBusy && storyPart && (
             <div className="mt-2 px-6">
-              <LoadBar label={storyPart === 'description' ? 'Загрузка описания…' : 'Загрузка последнего комментария…'} />
+              <LoadBar
+                label={
+                  storyPart === 'description'
+                    ? 'Загрузка описания…'
+                    : storyPart === 'comment'
+                      ? 'Загрузка последнего комментария…'
+                      : 'Загрузка статистики…'
+                }
+              />
             </div>
           )}
-          {storyFailed && storyPart && storyPart !== 'stats' && <div className="mt-1 px-6 text-slate-400">Не загрузилось</div>}
+          {storyFailed && storyPart && <div className="mt-1 px-6 text-slate-400">Не загрузилось</div>}
           {story && storyPart === 'description' && (
             <div className="mt-2 px-6">
               {story.description ? (
@@ -1605,7 +1641,7 @@ function SummaryCard(props: {
               <QuickComment issueKey={row.key} />
             </div>
           )}
-          {storyPart === 'stats' && (
+          {storyPart === 'stats' && row.hoursLoaded && (
             <SummaryHours
               row={row}
               personId={props.personId}

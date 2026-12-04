@@ -9,15 +9,13 @@ import type {
   SummaryShuffle,
   SummarySlice,
 } from '../shared/summary';
-import { TrackerClient, isReactionComment, type TrackerChangelogEvent, type TrackerComment } from './tracker';
+import { TrackerClient, type TrackerChangelogEvent } from './tracker';
 import { trackerActivity } from './trackerActivity';
 import {
-  clearSummaryReports,
   getConnection,
   getSummaryCache,
   getSummarySource,
   listDevelopers,
-  listSummarySourceBounds,
   listSummarySources,
   saveSummaryCache,
   saveSummarySource,
@@ -41,31 +39,34 @@ export async function buildSummaryReport(
   if (!connection.token) throw new Error('Не задан токен Tracker.');
   const client = new TrackerClient(connection);
   const developers = listDevelopers();
-  const statusTypes = await client.listStatusTypeMap().catch(() => new Map<string, string>());
   const bounds = periodWindow(request.period);
   const boards = summaryTargets(request);
+  const prior = reusableSummary(boards, bounds.fromIso);
+  if (prior) {
+    return extendSummary(client, request, developers, bounds, boards, prior, formedAt, onProgress, stillCurrent);
+  }
+  const statusTypes = await client.listStatusTypeMap().catch(() => new Map<string, string>());
   const found = new Map<string, { issue: SummaryIssue; board: SummaryBoardRef }>();
-  await collectSummaryIssues(client, request, boards, bounds.query, found);
+  const updatedKeys = new Set<string>();
+  await collectSummaryIssues(client, request, boards, bounds.query, found, updatedKeys);
   const collected = [...found.values()];
   if (collected.length > 0) onProgress({ row: null, index: 0, total: collected.length });
   const rows: SummaryRow[] = [];
   const stored: SummaryIssue[] = [];
   const eventsByKey: Record<string, TrackerChangelogEvent[]> = {};
-  const chronologyByKey: Record<string, TrackerChangelogEvent[]> = {};
   const originByKey = new Map<string, SummaryBoardRef>();
   try {
     for (let i = 0; i < collected.length; i += 1) {
       const { issue, board } = collected[i];
       let row: SummaryRow | null = null;
       try {
-        const events = (await changelogForPeriod(client, issue.key, bounds.fromIso)).map(slimEvent);
-        const chronology = await chronologyForIssue(client, issue.key);
-        stored.push(snapshotIssue(issue));
+        const events = await periodEvents(client, issue, bounds.fromIso, updatedKeys.has(issue.key));
+        const snap = snapshotIssue(issue);
+        stored.push(snap);
         eventsByKey[issue.key] = events;
-        chronologyByKey[issue.key] = chronology;
         originByKey.set(issue.key, board);
         row = interpretIssue(
-          issue,
+          snap,
           events,
           request,
           statusTypes,
@@ -73,7 +74,6 @@ export async function buildSummaryReport(
           bounds.toIso,
           developers,
           board,
-          chronology,
         );
         if (row) rows.push(row);
       } catch (error) {
@@ -84,12 +84,21 @@ export async function buildSummaryReport(
     }
   } catch (error) {
     if (isTrackerStopped(error) && stillCurrent()) {
-      persistCollected(request, formedAt, bounds, statusTypes, stored, eventsByKey, chronologyByKey, originByKey, true);
+      persistCollected(request, formedAt, bounds, statusTypes, stored, eventsByKey, {}, originByKey, true);
     }
     throw error;
   }
   rows.sort((a, b) => (b.receivedAt || '').localeCompare(a.receivedAt || ''));
-  persistCollected(request, formedAt, bounds, statusTypes, stored, eventsByKey, chronologyByKey, originByKey, false);
+  persistCollected(request, formedAt, bounds, statusTypes, stored, eventsByKey, {}, originByKey, false);
+  return summaryReport(formedAt, request, rows);
+}
+
+type PriorSummary = {
+  formedAt: string;
+  boards: Map<number, { payload: SummaryCachePayload; fromIso: string; toIso: string }>;
+};
+
+function summaryReport(formedAt: string, request: SummaryBuildRequest, rows: SummaryRow[]): SummaryReport {
   return {
     formedAt,
     period: request.period,
@@ -97,6 +106,219 @@ export async function buildSummaryReport(
     requests: trackerActivity().total,
     rows,
   };
+}
+
+/** A saved summary already covers the start of this period, so a later pass can add to it. */
+function reusableSummary(boards: SummaryBoardRef[], fromIso: string): PriorSummary | null {
+  if (!boards.length) return null;
+  const fromMs = Date.parse(fromIso);
+  let formedAt = '';
+  const kept = new Map<number, { payload: SummaryCachePayload; fromIso: string; toIso: string }>();
+  for (const board of boards) {
+    const stored = getSummarySource(board.boardLocalId);
+    if (!stored) return null;
+    let payload: SummaryCachePayload;
+    try {
+      payload = JSON.parse(stored.payload) as SummaryCachePayload;
+    } catch {
+      return null;
+    }
+    if (payload.partial || !payload.ranged) return null;
+    if (Date.parse(stored.fromIso) > fromMs + 1000) return null;
+    formedAt = formedAt && formedAt < stored.formedAt ? formedAt : stored.formedAt;
+    kept.set(board.boardLocalId, { payload, fromIso: stored.fromIso, toIso: stored.toIso });
+  }
+  if (!formedAt) return null;
+  return { formedAt, boards: kept };
+}
+
+async function extendSummary(
+  client: TrackerClient,
+  request: SummaryBuildRequest,
+  developers: Developer[],
+  bounds: { fromIso: string; toIso: string; query: string },
+  boards: SummaryBoardRef[],
+  prior: PriorSummary,
+  formedAt: string,
+  onProgress: (progress: { row: SummaryRow | null; index: number; total: number }) => void,
+  stillCurrent: () => boolean,
+): Promise<SummaryReport> {
+  const home = boards.find((board) => board.trackerBoardId > 0);
+  const boardIds = [...new Set(boards.map((board) => board.trackerBoardId).filter((id) => id > 0))];
+  const statusTypes = statusTypesFrom(prior);
+  const bags = new Map<string, CollectedIssue>();
+  for (const [boardLocalId, entry] of prior.boards) {
+    const board = boards.find((item) => item.boardLocalId === boardLocalId);
+    if (!board) continue;
+    for (const issue of entry.payload.issues) {
+      bags.set(issue.key, {
+        issue,
+        board,
+        events: entry.payload.events[issue.key] || [],
+        chronology: entry.payload.chronology?.[issue.key],
+        fromIso: entry.fromIso,
+      });
+    }
+  }
+  const queue: Array<{ issue: SummaryIssue; board: SummaryBoardRef }> = [];
+  if (home && boardIds.length) {
+    const changed = await client.findIssues(
+      `Boards: ${boardIds.join(', ')} AND Updated: > "${trackerQueryTime(prior.formedAt)}"`,
+    );
+    for (const issue of changed) rememberQueued(queue, bags, issue, home, boards);
+    const parked = await listParkedIssues(client, request, boards);
+    for (const issue of parked) {
+      if (queue.some((item) => item.issue.key === issue.key) || bags.has(issue.key)) continue;
+      const board = sourceBoard(issue.key, home, boards);
+      const fromIso = prior.boards.get(board.boardLocalId)?.fromIso || bounds.fromIso;
+      if (!changedSince(issue, fromIso)) {
+        bags.set(issue.key, { issue: snapshotIssue(issue), board, events: [], fromIso });
+        continue;
+      }
+      queue.push({ issue, board });
+    }
+  }
+  if (queue.length > 0) onProgress({ row: null, index: 0, total: queue.length });
+  try {
+    for (let i = 0; i < queue.length; i += 1) {
+      const { issue, board } = queue[i];
+      let row: SummaryRow | null = null;
+      try {
+        const fromIso = prior.boards.get(board.boardLocalId)?.fromIso || bounds.fromIso;
+        const events = await periodEvents(client, issue, fromIso, true);
+        const snap = snapshotIssue(issue);
+        bags.set(issue.key, { issue: snap, board, events, fromIso });
+        row = interpretIssue(snap, events, request, statusTypes, bounds.fromIso, bounds.toIso, developers, board);
+      } catch (error) {
+        if (isTrackerStopped(error)) throw error;
+      }
+      onProgress({ row, index: i + 1, total: queue.length });
+      if (i < queue.length - 1) await pauseableWait(280);
+    }
+  } catch (error) {
+    if (isTrackerStopped(error) && stillCurrent()) throw error;
+    throw error;
+  }
+  persistBags(request, formedAt, bounds.toIso, prior, statusTypes, bags, false);
+  const rows = interpretBags(bags, request, statusTypes, bounds, developers);
+  return summaryReport(formedAt, request, rows);
+}
+
+function rememberQueued(
+  queue: Array<{ issue: SummaryIssue; board: SummaryBoardRef }>,
+  bags: Map<string, CollectedIssue>,
+  issue: SummaryIssue,
+  home: SummaryBoardRef,
+  boards: SummaryBoardRef[],
+): void {
+  if (queue.some((item) => item.issue.key === issue.key)) return;
+  const board = bags.get(issue.key)?.board || sourceBoard(issue.key, home, boards);
+  queue.push({ issue, board });
+}
+
+type CollectedIssue = {
+  issue: SummaryIssue;
+  board: SummaryBoardRef;
+  events: TrackerChangelogEvent[];
+  chronology?: TrackerChangelogEvent[];
+  fromIso: string;
+};
+
+function statusTypesFrom(prior: PriorSummary): Map<string, string> {
+  for (const entry of prior.boards.values()) {
+    if (entry.payload.statusTypes?.length) return new Map(entry.payload.statusTypes);
+  }
+  return new Map();
+}
+
+function persistBags(
+  request: SummaryBuildRequest,
+  formedAt: string,
+  requestedTo: string,
+  prior: PriorSummary,
+  statusTypes: Map<string, string>,
+  bags: Map<string, CollectedIssue>,
+  partial: boolean,
+): void {
+  const groups = new Map<number, CollectedIssue[]>();
+  for (const bag of bags.values()) {
+    const list = groups.get(bag.board.boardLocalId) || [];
+    list.push(bag);
+    groups.set(bag.board.boardLocalId, list);
+  }
+  for (const [boardLocalId, list] of groups) {
+    const saved = prior.boards.get(boardLocalId);
+    const fromIso = saved?.fromIso || list[0]?.fromIso;
+    if (!fromIso) continue;
+    const toIso = saved && saved.toIso > requestedTo ? saved.toIso : requestedTo;
+    const issues = list.map((bag) => bag.issue);
+    const events: Record<string, TrackerChangelogEvent[]> = {};
+    const chronology: Record<string, TrackerChangelogEvent[]> = {};
+    for (const bag of list) {
+      events[bag.issue.key] = bag.events;
+      if (bag.chronology) chronology[bag.issue.key] = bag.chronology;
+    }
+    persistCache(
+      { ...request, boardLocalId, participant: null },
+      formedAt,
+      { fromIso, toIso },
+      statusTypes,
+      issues,
+      events,
+      chronology,
+      partial,
+    );
+  }
+}
+
+function interpretBags(
+  bags: Map<string, CollectedIssue>,
+  request: SummaryBuildRequest,
+  statusTypes: Map<string, string>,
+  bounds: { fromIso: string; toIso: string },
+  developers: Developer[],
+): SummaryRow[] {
+  const rows: SummaryRow[] = [];
+  for (const bag of bags.values()) {
+    const row = interpretIssue(
+      bag.issue,
+      bag.events,
+      request,
+      statusTypes,
+      bounds.fromIso,
+      bounds.toIso,
+      developers,
+      bag.board,
+      bag.chronology,
+    );
+    if (row) rows.push(row);
+  }
+  rows.sort((a, b) => (b.receivedAt || '').localeCompare(a.receivedAt || ''));
+  return rows;
+}
+
+/** Tracker compares this as a clock time. UTC is earlier than Moscow, so a second pass repeats a little rather than skips. */
+function trackerQueryTime(iso: string): string {
+  const date = new Date(Date.parse(iso) - 60_000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+}
+
+function changedSince(issue: SummaryIssue, fromIso: string): boolean {
+  const at = Date.parse(issue.updatedAt || '');
+  const from = Date.parse(fromIso);
+  if (!Number.isFinite(at) || !Number.isFinite(from)) return true;
+  return at >= from;
+}
+
+async function periodEvents(
+  client: TrackerClient,
+  issue: SummaryIssue,
+  fromIso: string,
+  force = false,
+): Promise<TrackerChangelogEvent[]> {
+  if (!force && !changedSince(issue, fromIso)) return [];
+  return (await changelogForPeriod(client, issue.key, fromIso)).map(slimEvent);
 }
 
 export function writeIssuePeopleIntoSummaries(issue: {
@@ -177,8 +399,6 @@ export async function refreshSummaryIssue(
   const sinceIso =
     stored?.fromIso && Date.parse(stored.fromIso) < Date.parse(bounds.fromIso) ? stored.fromIso : bounds.fromIso;
   const events = (await changelogForPeriod(client, issueKey, sinceIso)).map(slimEvent);
-  const chronology = await chronologyForIssue(client, issueKey);
-  const comments = await client.listIssueComments(issueKey);
   const payload: SummaryCachePayload = stored
     ? (JSON.parse(stored.payload) as SummaryCachePayload)
     : { issues: [], events: {}, statusTypes: [...statusTypes.entries()] };
@@ -205,8 +425,7 @@ export async function refreshSummaryIssue(
   if (index >= 0) payload.issues[index] = snap;
   else payload.issues.push(snap);
   payload.events[issueKey] = events;
-  payload.chronology = payload.chronology || {};
-  payload.chronology[issueKey] = chronology;
+  if (payload.chronology) delete payload.chronology[issueKey];
   if (!payload.statusTypes?.length) payload.statusTypes = [...statusTypes.entries()];
   saveSummarySource(boardLocalId, {
     formedAt: stored?.formedAt || new Date().toISOString(),
@@ -225,10 +444,47 @@ export async function refreshSummaryIssue(
     stored?.toIso || bounds.toIso,
     developers,
     origin,
+  );
+  return row;
+}
+
+export async function loadSummaryHours(
+  request: SummaryBuildRequest,
+  issueKey: string,
+  boardLocalId: number,
+): Promise<SummaryColumnTime[]> {
+  const connection = getConnection();
+  if (!connection.token) throw new Error('Не задан токен Tracker.');
+  const stored = getSummarySource(boardLocalId);
+  if (!stored) return [];
+  const payload = JSON.parse(stored.payload) as SummaryCachePayload;
+  const issue = payload.issues.find((item) => item.key === issueKey);
+  if (!issue) return [];
+  const client = new TrackerClient(connection);
+  const developers = listDevelopers();
+  const chronology = await chronologyForIssue(client, issueKey);
+  payload.chronology = payload.chronology || {};
+  payload.chronology[issueKey] = chronology;
+  saveSummarySource(boardLocalId, {
+    formedAt: stored.formedAt,
+    fromIso: stored.fromIso,
+    toIso: stored.toIso,
+    requests: stored.requests,
+    payload: JSON.stringify(payload),
+  });
+  const origin = (request.boards || []).find((board) => board.boardLocalId === boardLocalId);
+  const row = interpretIssue(
+    issue,
+    payload.events[issueKey] || [],
+    { ...request, participant: null },
+    new Map(payload.statusTypes || []),
+    stored.fromIso,
+    stored.toIso,
+    developers,
+    origin,
     chronology,
   );
-  if (!row) return null;
-  return applyCommentMarks(row, comments, developers);
+  return row?.columns || [];
 }
 
 async function changelogForPeriod(client: TrackerClient, issueKey: string, fromIso: string) {
@@ -264,30 +520,6 @@ function mergeChangelog(groups: TrackerChangelogEvent[][]): TrackerChangelogEven
     }
   }
   return [...merged.values()];
-}
-
-function applyCommentMarks(row: SummaryRow, comments: TrackerComment[], developers: Developer[]): SummaryRow {
-  const lastById = { ...(row.lastById || {}) };
-  let lastActionAt = row.lastActionAt;
-  let lastActionText = row.lastActionText;
-  let lastActionBy = row.lastActionBy || '';
-  for (const comment of comments) {
-    if (isReactionComment(comment.text, comment.type)) continue;
-    const at = Date.parse(comment.createdAt || '');
-    if (!Number.isFinite(at) || !comment.createdAt) continue;
-    const who = developers.filter((person) => matchesPerson(person, comment.createdBy || null));
-    for (const person of who) {
-      const key = String(person.id);
-      const prev = lastById[key];
-      if (!prev || at >= stamp(prev.at)) lastById[key] = { at: comment.createdAt, text: 'Комментарий' };
-    }
-    if (!lastActionAt || at >= stamp(lastActionAt)) {
-      lastActionAt = comment.createdAt;
-      lastActionText = 'Комментарий';
-      lastActionBy = customPersonName(comment.createdBy?.display || '', developers);
-    }
-  }
-  return { ...row, lastById, lastActionAt, lastActionText, lastActionBy };
 }
 
 export function sliceStoredSummary(request: SummaryBuildRequest): SummarySlice | null {
@@ -339,25 +571,6 @@ function sliceSummaryCache(stored: StoredSummaryCache, request: SummaryBuildRequ
   };
 }
 
-/** A new formation that crosses the stored period replaces that summary entirely. */
-export function discardOverlappingSummary(period: SummaryPeriod): void {
-  const bounds = periodWindow(period);
-  const overlaps = listSummarySourceBounds().some((row) =>
-    rangesOverlap(bounds.fromIso, bounds.toIso, row.fromIso, row.toIso),
-  );
-  if (!overlaps) return;
-  clearSummaryReports();
-}
-
-function rangesOverlap(aFrom: string, aTo: string, bFrom: string, bTo: string): boolean {
-  const a0 = Date.parse(aFrom);
-  const a1 = Date.parse(aTo);
-  const b0 = Date.parse(bFrom);
-  const b1 = Date.parse(bTo);
-  if (![a0, a1, b0, b1].every((value) => Number.isFinite(value))) return false;
-  return a0 <= b1 && b0 <= a1;
-}
-
 function periodWindow(period: SummaryPeriod): { fromIso: string; toIso: string; query: string } {
   if (period.kind === 'custom') {
     const swapped = period.from > period.to;
@@ -400,6 +613,7 @@ async function collectSummaryIssues(
   boards: SummaryBoardRef[],
   updatedQuery: string,
   found: Map<string, { issue: SummaryIssue; board: SummaryBoardRef }>,
+  updatedKeys: Set<string>,
 ): Promise<void> {
   const boardIds = [...new Set(boards.map((board) => board.trackerBoardId).filter((id) => id > 0))];
   const home = boards.find((board) => board.trackerBoardId > 0);
@@ -409,7 +623,18 @@ async function collectSummaryIssues(
     rememberIssue(found, issue, sourceBoard(issue.key, home, boards), boards);
   };
   const updated = await client.findIssues(`Boards: ${boardIds.join(', ')} AND ${updatedQuery}`);
-  for (const issue of updated) place(issue);
+  for (const issue of updated) {
+    updatedKeys.add(issue.key);
+    place(issue);
+  }
+  for (const issue of await listParkedIssues(client, request, boards)) place(issue);
+}
+
+async function listParkedIssues(
+  client: TrackerClient,
+  request: SummaryBuildRequest,
+  boards: SummaryBoardRef[],
+): Promise<SummaryIssue[]> {
   const parkedByStatus = new Map<string, number[]>();
   for (const board of boards) {
     if (board.trackerBoardId <= 0) continue;
@@ -420,6 +645,7 @@ async function collectSummaryIssues(
     if (!ids.includes(board.trackerBoardId)) ids.push(board.trackerBoardId);
     parkedByStatus.set(signature, ids);
   }
+  const found: SummaryIssue[] = [];
   for (const [signature, ids] of parkedByStatus) {
     const quoted = signature
       .split('\0')
@@ -428,8 +654,9 @@ async function collectSummaryIssues(
     const parked = await client.findIssues(
       `Boards: ${ids.join(', ')} AND "Resolution": unresolved() AND Status: ${quoted}`,
     );
-    for (const issue of parked) place(issue);
+    found.push(...parked);
   }
+  return found;
 }
 
 function summaryTargets(request: SummaryBuildRequest): SummaryBoardRef[] {
@@ -669,6 +896,8 @@ type SummaryCachePayload = {
   chronology?: Record<string, TrackerChangelogEvent[]>;
   statusTypes: Array<[string, string]>;
   partial?: boolean;
+  /** Period journals were read from the period start, not from the oldest page. */
+  ranged?: boolean;
 };
 
 function trackerBoardIdsOf(issue: { trackerBoardIds?: number[]; boardIds?: number[] }): {
@@ -719,6 +948,7 @@ function persistCache(
     chronology,
     statusTypes: [...statusTypes.entries()],
     partial,
+    ranged: true,
   };
   const stored: StoredSummaryCache = {
     formedAt,
@@ -1171,13 +1401,15 @@ function interpretIssue(
   noteRole('qa', roleNow(issue.qaDisplay, qa));
   noteRole('reviewer', roleNow(issue.reviewerDisplay, reviewer));
   noteSprint(issue.sprintName || '');
-  const spanEvents = chronology?.length ? chronology : ordered;
-  const columns = sumColumns(
-    collectStatusSpans(issue, spanEvents, audience, holds),
-    request.columns,
-    origin?.boardLocalId,
-    audience.filter((person) => holds(person, issue.authorDisplay)).map((person) => person.id),
-  );
+  const hoursLoaded = chronology != null;
+  const columns = hoursLoaded
+    ? sumColumns(
+        collectStatusSpans(issue, chronology, audience, holds),
+        request.columns,
+        origin?.boardLocalId,
+        audience.filter((person) => holds(person, issue.authorDisplay)).map((person) => person.id),
+      )
+    : [];
   const name = focus?.displayName.trim() || '';
   const shuffles: SummaryShuffle[] = [];
   if (focus) {
@@ -1236,6 +1468,7 @@ function interpretIssue(
     boardLabel: (origin?.alias || '').trim() || origin?.name || '',
     boardColor: origin?.color || '',
     columns,
+    hoursLoaded,
     shuffles,
     emphasizeTesting: role === 'qa',
     emphasizeWork: role === 'developer' && wasAssignee,

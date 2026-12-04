@@ -19,7 +19,7 @@ import type {
   DeveloperTodo,
 } from '../shared/types';
 import type { AppUpdateProgress } from '../shared/appUpdate';
-import type { SummaryBuildRequest, SummaryReport, SummaryRow, SummarySlice } from '../shared/summary';
+import type { SummaryBuildRequest, SummaryColumnTime, SummaryReport, SummaryRow, SummarySlice } from '../shared/summary';
 import type { StoryPointColors, StoryPointCopy } from '../shared/storyPoints';
 
 export type BackupSections = {
@@ -245,6 +245,11 @@ export type ElectronApi = {
     issueKey: string,
     boardLocalId: number,
   ) => Promise<SummaryRow | null>;
+  loadSummaryHours: (
+    request: SummaryBuildRequest,
+    issueKey: string,
+    boardLocalId: number,
+  ) => Promise<SummaryColumnTime[]>;
   onSummaryProgress: (
     listener: (progress: {
       row: SummaryRow | null;
@@ -420,6 +425,8 @@ const api: ElectronApi = {
   buildSummary: (request) => ipcRenderer.invoke('summary:build', request),
   refreshSummaryIssue: (request, issueKey, boardLocalId) =>
     ipcRenderer.invoke('summary:refreshIssue', request, issueKey, boardLocalId),
+  loadSummaryHours: (request, issueKey, boardLocalId) =>
+    ipcRenderer.invoke('summary:loadHours', request, issueKey, boardLocalId),
   onSummaryProgress: (listener) => {
     const wrapped = (
       _event: unknown,

@@ -98,7 +98,7 @@ import {
 } from './trackerActivity';
 import { readStorageStats } from './storageStats';
 import { consoleHistory } from './consoleFeed';
-import { buildSummaryReport, discardOverlappingSummary, refreshSummaryIssue, sliceStoredSummary, writeIssuePeopleIntoSummaries } from './summaryReport';
+import { buildSummaryReport, loadSummaryHours, refreshSummaryIssue, sliceStoredSummary, writeIssuePeopleIntoSummaries } from './summaryReport';
 import { trayPng } from './trayIcon';
 import {
   abortTracker,
@@ -989,6 +989,18 @@ function registerIpc(): void {
   ipcMain.handle('app:getCloseToTray', () => readCloseToTray());
   ipcMain.handle('app:setCloseToTray', (_e, value: boolean) => writeCloseToTray(Boolean(value)));
   ipcMain.handle(
+    'summary:loadHours',
+    async (_e, request: SummaryBuildRequest, issueKey: string, boardLocalId: number) => {
+      armTracker();
+      const runId = startRun(`Статистика ${issueKey}`);
+      try {
+        return await withRun(runId, () => loadSummaryHours(request, issueKey, boardLocalId));
+      } finally {
+        finishRun(runId);
+      }
+    },
+  );
+  ipcMain.handle(
     'summary:refreshIssue',
     async (_e, request: SummaryBuildRequest, issueKey: string, boardLocalId: number) => {
       armTracker();
@@ -1003,7 +1015,6 @@ function registerIpc(): void {
   ipcMain.handle('summary:build', async (event, request: SummaryBuildRequest) => {
     if (!request.fresh && summaryRunId) return null;
     if (request.fresh) cancelSummaryRun();
-    if (request.fresh) discardOverlappingSummary(request.period);
     armTracker();
     resetTrackerActivity();
     const runId = startRun('Формирование сводки');
