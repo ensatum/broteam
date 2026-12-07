@@ -6,6 +6,7 @@ export type IssueStoryText = {
   commentUrl: string;
   commentAuthor: string;
   commentAt: string;
+  commentAttachments?: Array<{ id: string; name: string }>;
 };
 
 const cache = new Map<string, IssueStoryText>();

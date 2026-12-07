@@ -7,6 +7,7 @@ import { issueRoleLabel, trackerUserRef, type IssueRole } from '@shared/rolePick
 import { trackerLastChange } from '@shared/issueChanges';
 import { issueSearchParts, textHit } from '@shared/issueSearch';
 import { renderMarkdown } from '../markdown';
+import { TrackerMarkdown } from './TrackerMarkdown';
 import {
   PENDING_COLUMN,
   cellMissingBadges,
@@ -883,7 +884,7 @@ function IssueStory(props: { issueKey: string; readOnly?: boolean }) {
       {story && part === 'description' && (
         <div className="mt-2">
           {story.description ? (
-            <div className="markdown-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(story.description) }} />
+            <TrackerMarkdown issueKey={props.issueKey} text={story.description} />
           ) : (
             <div className="text-slate-400">Нет описания</div>
           )}
@@ -913,7 +914,11 @@ function IssueStory(props: { issueKey: string; readOnly?: boolean }) {
                   Открыть в Трекере
                 </a>
               )}
-              <div className="markdown-body mt-0.5" dangerouslySetInnerHTML={{ __html: renderMarkdown(story.commentText) }} />
+              <TrackerMarkdown
+                issueKey={props.issueKey}
+                text={story.commentText}
+                attachments={story.commentAttachments}
+              />
             </>
           ) : (
             <div className="text-slate-400">Нет комментария</div>

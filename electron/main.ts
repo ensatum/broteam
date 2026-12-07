@@ -623,6 +623,9 @@ function registerIpc(): void {
   ipcMain.handle('tracker:issueStory', async (_e, issueKey: string) => {
     return getClient().getIssueStory(issueKey);
   });
+  ipcMain.handle('tracker:file', async (_e, issueKey: string, fileId: string, name: string) => {
+    return getClient().loadAttachment(String(issueKey || ''), String(fileId || ''), String(name || 'file'));
+  });
   ipcMain.handle('tracker:addIssueComment', async (_e, issueKey: string, text: string) => {
     return getClient().addIssueComment(issueKey, text);
   });

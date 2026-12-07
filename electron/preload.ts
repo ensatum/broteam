@@ -106,13 +106,16 @@ export type ElectronApi = {
     commentUrl: string;
     commentAuthor: string;
     commentAt: string;
+    commentAttachments: Array<{ id: string; name: string }>;
   }>;
+  loadTrackerFile: (issueKey: string, fileId: string, name: string) => Promise<{ mime: string; dataUrl: string }>;
   addIssueComment: (issueKey: string, text: string) => Promise<{
     description: string;
     commentText: string;
     commentUrl: string;
     commentAuthor: string;
     commentAt: string;
+    commentAttachments: Array<{ id: string; name: string }>;
   }>;
   refreshIssue: (issueKey: string) => Promise<BoardMatrix>;
   setIssueRole: (issueKey: string, role: 'assignee' | 'reviewer' | 'qa', login: string | null) => Promise<BoardMatrix>;
@@ -317,6 +320,7 @@ const api: ElectronApi = {
   getTransitions: (issueKey) => ipcRenderer.invoke('tracker:getTransitions', issueKey),
   transitionFields: (screenId) => ipcRenderer.invoke('tracker:transitionFields', screenId),
   getIssueStory: (issueKey) => ipcRenderer.invoke('tracker:issueStory', issueKey),
+  loadTrackerFile: (issueKey, fileId, name) => ipcRenderer.invoke('tracker:file', issueKey, fileId, name),
   addIssueComment: (issueKey, text) => ipcRenderer.invoke('tracker:addIssueComment', issueKey, text),
     refreshIssue: (issueKey) => ipcRenderer.invoke('tracker:refreshIssue', issueKey),
     setIssueRole: (issueKey, role, login) => ipcRenderer.invoke('tracker:setIssueRole', issueKey, role, login),

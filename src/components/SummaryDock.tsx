@@ -4,6 +4,7 @@ import { sourceStatusesOf } from '@shared/boardColumns';
 import { PARTICIPANT_ROLES, type BoardColumnConfig, type BoardMatrix, type Developer, type SavedBoard, type TrackerIssue } from '@shared/types';
 import { issueRoleLabel, trackerUserRef, type IssueRole } from '@shared/rolePick';
 import { renderMarkdown } from '../markdown';
+import { TrackerMarkdown } from './TrackerMarkdown';
 import { buildCalendar, monthOf, toIso } from '../monthGrid';
 import {
   shiftIsoDate,
@@ -1606,7 +1607,7 @@ function SummaryCard(props: {
           {story && storyPart === 'description' && (
             <div className="mt-2 px-6">
               {story.description ? (
-                <div className="markdown-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(story.description) }} />
+                <TrackerMarkdown issueKey={row.key} text={story.description} />
               ) : (
                 <div className="text-slate-400">Нет описания</div>
               )}
@@ -1633,7 +1634,11 @@ function SummaryCard(props: {
                         .join(' · ')}
                     </div>
                   )}
-                  <div className="markdown-body mt-0.5" dangerouslySetInnerHTML={{ __html: renderMarkdown(story.commentText) }} />
+                  <TrackerMarkdown
+                    issueKey={row.key}
+                    text={story.commentText}
+                    attachments={story.commentAttachments}
+                  />
                 </>
               ) : (
                 <div className="text-slate-400">Нет комментария</div>

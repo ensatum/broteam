@@ -29,7 +29,8 @@ type RequestOptions = {
   retries?: number;
   /** Abort the attempt so a stuck Tracker call cannot hang the UI. */
   timeoutMs?: number;
-  meta?: { totalPages?: number; nextCursor?: string | null };
+  binary?: boolean;
+  meta?: { totalPages?: number; nextCursor?: string | null; mime?: string };
 };
 
 const BOARD_LOOKUP_TIMEOUT_MS = 12_000;
@@ -212,8 +213,11 @@ export class TrackerClient {
             const pages = Number(response.headers.get('x-total-pages'));
             if (Number.isFinite(pages) && pages > 0) options.meta.totalPages = pages;
             options.meta.nextCursor = nextLinkId(response.headers.get('link'));
+            const mime = response.headers.get('content-type');
+            if (mime) options.meta.mime = mime;
           }
           if (response.status === 204) return undefined as T;
+          if (options.binary) return (await response.arrayBuffer()) as T;
           return (await response.json()) as T;
         }
         const text = await response.text();
@@ -741,6 +745,7 @@ export class TrackerClient {
     commentUrl: string;
     commentAuthor: string;
     commentAt: string;
+    commentAttachments: Array<{ id: string; name: string }>;
   }> {
     const issue = await this.request<{ description?: string }>(`/v2/issues/${issueId}`);
     const comments = await this.listIssueComments(issueId);
@@ -753,7 +758,25 @@ export class TrackerClient {
       commentUrl: commentId ? `${base}#${commentId}` : base,
       commentAuthor: last?.createdBy?.display || '',
       commentAt: last?.createdAt || '',
+      commentAttachments: commentFiles(last),
     };
+  }
+
+  /** One comment file. Bytes stay out of the story request. */
+  async loadAttachment(issueKey: string, fileId: string, name: string): Promise<{ mime: string; dataUrl: string }> {
+    if (!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(issueKey) || !/^\d+$/.test(fileId)) {
+      throw new Error('Некорректное вложение');
+    }
+    const safeName = encodeURIComponent((name || 'file').replace(/[/\\]/g, '_').slice(0, 180) || 'file');
+    const meta: { mime?: string } = {};
+    const bytes = await this.request<ArrayBuffer>(
+      `/v2/issues/${encodeURIComponent(issueKey)}/attachments/${fileId}/${safeName}`,
+      { binary: true, retries: 1, meta },
+    );
+    if (!bytes) throw new Error('Пустое вложение');
+    if (bytes.byteLength > 12 * 1024 * 1024) throw new Error('Вложение слишком большое');
+    const mime = fileMime(meta.mime || '', name);
+    return { mime, dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}` };
   }
 
   async addIssueComment(issueId: string, text: string): Promise<{
@@ -762,6 +785,7 @@ export class TrackerClient {
     commentUrl: string;
     commentAuthor: string;
     commentAt: string;
+    commentAttachments: Array<{ id: string; name: string }>;
   }> {
     await this.request(`/v2/issues/${encodeURIComponent(issueId)}/comments`, {
       method: 'POST',
@@ -932,7 +956,31 @@ export type TrackerComment = {
     login?: string;
     passportUid?: string | number;
   };
+  attachments?: Array<{ id?: string | number; display?: string; name?: string }>;
 };
+
+function commentFiles(comment: TrackerComment | null): Array<{ id: string; name: string }> {
+  const out: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+  for (const item of comment?.attachments || []) {
+    const id = String(item?.id ?? '').trim();
+    if (!/^\d+$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: (item.display || item.name || '').trim() || `file-${id}` });
+  }
+  return out;
+}
+
+function fileMime(header: string, name: string): string {
+  const clean = header.split(';')[0].trim().toLowerCase();
+  if (clean && clean !== 'application/octet-stream') return clean;
+  const ext = (name.toLowerCase().split('.').pop() || '').trim();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'webp') return 'image/webp';
+  return clean || 'application/octet-stream';
+}
 
 function newestComment(comments: TrackerComment[]): TrackerComment | null {
   let last: TrackerComment | null = null;
