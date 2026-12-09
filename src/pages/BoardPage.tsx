@@ -11,7 +11,7 @@ import type {
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
-import { resolveDeveloperRowColor, darkenHex, hexTint } from '@shared/types';
+import { resolveDeveloperRowColor, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
 import { describeMatrix } from '@shared/matrixShape';
 import { sessionLog } from '../sessionLog';
 import { PENDING_COLUMN, cellMissingBadges, cellTimeWarn, finalColumnKeys, issueIsBoardDone, issueIsDone, issueTimeWarn } from '@shared/columnMeta';
@@ -1853,6 +1853,9 @@ export default function BoardPage(props: Props) {
   const sprintTitle = sprintHeader.title;
   const sprintPeriod = sprintHeader.period;
   const sprintOutdated = sprintHeader.stale;
+  const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
+  const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
+  const headerBoardUrl = headerBoard ? trackerBoardUrl(headerBoard.trackerBoardId) : '';
   const boardTotals = useMemo(() => {
     try {
       return boardStatusTotals(sourceMatrix, doneStatusKeys, finalKeys);
@@ -3874,7 +3877,24 @@ export default function BoardPage(props: Props) {
             </button>
             </InstantTip>
             <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px]">
-              <span className="truncate font-semibold text-slate-900">{sprintTitle}</span>
+              {headerBoardLabel && (
+                <>
+                  <InstantTip text="Открыть доску в Трекере" className="flex min-w-0">
+                    <a
+                      href={headerBoardUrl}
+                      className="min-w-0 truncate font-semibold text-sky-700 hover:underline"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        void window.api.openExternal(headerBoardUrl);
+                      }}
+                    >
+                      {headerBoardLabel}
+                    </a>
+                  </InstantTip>
+                  <span className="shrink-0 font-semibold text-slate-400">·</span>
+                </>
+              )}
+              <span className="min-w-0 truncate font-semibold text-slate-900">{sprintTitle}</span>
               {sprintHeader.extra != null && sprintHeader.extra > 0 && (
                 <span className="shrink-0 font-semibold text-sky-600">(+{sprintHeader.extra})</span>
               )}

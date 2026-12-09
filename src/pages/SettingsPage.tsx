@@ -23,7 +23,7 @@ import {
   type ColumnSection,
 } from '@shared/columnGroups';
 import { excludedTypeKeys, typeIsExcluded } from '@shared/issueTypeFilter';
-import { DEFAULT_GITHUB, DEVELOPER_TONE_PRESETS, PARTICIPANT_ROLES, hexTint, normalizeDeveloperTone } from '@shared/types';
+import { DEFAULT_GITHUB, DEVELOPER_TONE_PRESETS, PARTICIPANT_ROLES, hexTint, normalizeDeveloperTone, trackerBoardUrl } from '@shared/types';
 import { sessionLog } from '../sessionLog';
 import ColorField from '../components/ColorField';
 import { ActivityIcon, ArrowDownIcon, ArrowRightIcon, BellOffIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, MoveIcon, PlusCircleIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon } from '../components/Icons';
@@ -1236,6 +1236,7 @@ export default function SettingsPage(props: Props) {
               .filter((group) => group.boardLocalId === board.id)
               .slice()
               .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+            const boardUrl = trackerBoardUrl(board.trackerBoardId);
             return (
               <div key={board.id} className="overflow-hidden rounded border border-slate-200">
                 <div className="flex items-center gap-2 px-2 py-1.5 text-sm">
@@ -1253,13 +1254,11 @@ export default function SettingsPage(props: Props) {
                   </button>
                   <a
                     className="min-w-0 truncate font-medium text-slate-900 underline"
-                    href={`https://tracker.yandex.ru/agile/board/${board.trackerBoardId}`}
+                    href={boardUrl}
                     title="Открыть доску в Трекере"
                     onClick={(event) => {
                       event.preventDefault();
-                      void window.api.openExternal(
-                        `https://tracker.yandex.ru/agile/board/${board.trackerBoardId}`,
-                      );
+                      void window.api.openExternal(boardUrl);
                     }}
                   >
                     {board.name}#{board.trackerBoardId}

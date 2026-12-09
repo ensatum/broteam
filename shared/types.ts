@@ -99,6 +99,10 @@ export type SavedBoard = {
   sortOrder: number;
 };
 
+export function trackerBoardUrl(trackerBoardId: number): string {
+  return `https://tracker.yandex.ru/agile/board/${trackerBoardId}`;
+}
+
 export type BoardConfig = {
   boardId: number | null;
   boardName: string;
