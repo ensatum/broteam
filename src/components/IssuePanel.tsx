@@ -1043,6 +1043,21 @@ function useCopiedFlash(ms = 900): [boolean, () => void] {
   return [copied, flash];
 }
 
+function issueKeyParts(key: string): { name: string; number: number } {
+  const dash = key.lastIndexOf('-');
+  const name = dash > 0 ? key.slice(0, dash) : key;
+  const number = dash > 0 ? Number(key.slice(dash + 1)) : Number.NaN;
+  return { name, number: Number.isFinite(number) ? number : 0 };
+}
+
+function compareIssueKeys(a: string, b: string): number {
+  const left = issueKeyParts(a);
+  const right = issueKeyParts(b);
+  const byName = left.name.localeCompare(right.name, 'en', { sensitivity: 'base' });
+  if (byName) return byName;
+  return left.number - right.number || a.localeCompare(b, 'en');
+}
+
 function CopyIssueKeysButton(props: { issues: readonly { key: string }[] }) {
   const [copied, flash] = useCopiedFlash(1000);
   const empty = props.issues.length === 0;
@@ -1060,7 +1075,11 @@ function CopyIssueKeysButton(props: { issues: readonly { key: string }[] }) {
         }`}
         onClick={() => {
           if (empty) return;
-          void navigator.clipboard.writeText(props.issues.map((issue) => issue.key).join(' ')).then(
+          const line = props.issues
+            .map((issue) => issue.key)
+            .sort(compareIssueKeys)
+            .join(' ');
+          void navigator.clipboard.writeText(line).then(
             () => flash(),
             () => undefined,
           );
