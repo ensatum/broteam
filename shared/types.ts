@@ -332,13 +332,22 @@ export const DEFAULT_BOARD: BoardConfig = {
 
 export const DEVELOPER_TONE_PRESETS = {
   auto: { label: 'Auto', hex: null as string | null },
-  danger: { label: 'Danger', hex: '#ffc6c6' },
-  problem: { label: 'Problem', hex: '#ffdbb6' },
-  warning: { label: 'Warning', hex: '#ffffd7' },
-  success: { label: 'Success', hex: '#dde8cb' },
-  info: { label: 'Info', hex: '#cbe1f9' },
-  muted: { label: 'Muted', hex: '#e4e6ea' },
+  danger: { label: 'Danger', hex: '#f3d6d6' },
+  problem: { label: 'Problem', hex: '#f6e4d4' },
+  warning: { label: 'Warning', hex: '#f6f3d4' },
+  success: { label: 'Success', hex: '#e4eedd' },
+  info: { label: 'Info', hex: '#dce8f4' },
+  muted: { label: 'Muted', hex: '#e8eaee' },
 } as const;
+
+const LEGACY_TONE_HEX: Record<string, DeveloperTone> = {
+  '#ffc6c6': 'danger',
+  '#ffdbb6': 'problem',
+  '#ffffd7': 'warning',
+  '#dde8cb': 'success',
+  '#cbe1f9': 'info',
+  '#e4e6ea': 'muted',
+};
 
 export type DeveloperTone = keyof typeof DEVELOPER_TONE_PRESETS;
 
@@ -356,73 +365,18 @@ export function normalizeDeveloperTone(color: string | null | undefined): Develo
   if (!color) return 'auto';
   if (color in DEVELOPER_TONE_PRESETS) return color as DeveloperTone;
   const lower = color.toLowerCase();
+  const legacy = LEGACY_TONE_HEX[lower];
+  if (legacy) return legacy;
   for (const [key, preset] of Object.entries(DEVELOPER_TONE_PRESETS)) {
     if (preset.hex && preset.hex.toLowerCase() === lower) return key as DeveloperTone;
   }
   return 'auto';
 }
 
-function sumByAlias(
-  counts: Record<string, number>,
-  columns: Array<{ statusKey: string; alias: string; statusDisplay?: string }>,
-  pattern: RegExp,
-): number {
-  let sum = 0;
-  for (const col of columns) {
-    const label = `${col.alias} ${col.statusDisplay || ''} ${col.statusKey}`;
-    if (pattern.test(label)) sum += counts[col.statusKey] || 0;
-  }
-  return sum;
-}
-
-/**
- * Auto tone from Work / Open only (New и остальные колонки не влияют).
- *
- * Priority when Work≥1 and Work≤1 both apply (Work=1): info/success first.
- *
- * info:    Work≥1 и Open≥10
- * success: Work≥1 и Open 2…10
- * warning: Work≤1 и Open≥2
- * problem: Work≤1 и Open=1
- * danger:  Work≤1 и Open=0 (или нет задач)
- */
-export function toneFromWorkload(
-  counts: Record<string, number>,
-  columns: Array<{ statusKey: string; alias: string; statusDisplay?: string }>,
-): Exclude<DeveloperTone, 'auto'> {
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  if (total === 0) return 'danger';
-
-  const work = sumByAlias(
-    counts,
-    columns,
-    /\b(active|in[\s_-]?progress|work|в работе|разработк)\b/i,
-  );
-  const open = sumByAlias(counts, columns, /\b(open|открыт)\b/i);
-
-  if (work >= 1 && open >= 10) return 'info';
-  if (work >= 1 && open >= 2 && open <= 10) return 'success';
-
-  if (work <= 1) {
-    if (open <= 0) return 'danger';
-    if (open === 1) return 'problem';
-    return 'warning'; // Open≥2
-  }
-
-  // Work≥2, но Open < 2 — нет «здорового» бэклога Open
-  return 'warning';
-}
-
-export function resolveDeveloperRowColor(
-  toneOrHex: string,
-  counts: Record<string, number>,
-  columns: Array<{ statusKey: string; alias: string; statusDisplay?: string }>,
-): string {
+export function developerToneHex(toneOrHex: string): string | null {
   const tone = normalizeDeveloperTone(toneOrHex);
-  if (tone === 'auto') {
-    return DEVELOPER_TONE_PRESETS[toneFromWorkload(counts, columns)].hex!;
-  }
-  return DEVELOPER_TONE_PRESETS[tone].hex!;
+  if (tone === 'auto') return null;
+  return DEVELOPER_TONE_PRESETS[tone].hex;
 }
 
 /** Darken `#rrggbb` by factor (0–1), e.g. 0.2 ≈ 20% darker. */

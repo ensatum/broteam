@@ -11,7 +11,16 @@ import type {
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
-import { resolveDeveloperRowColor, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
+import { developerToneHex, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
+import {
+  EMPTY_LOAD_METER,
+  autoRowColor,
+  daysUntil,
+  latestSprintEnd,
+  loadMeter,
+  localTodayIso,
+  type LoadMeter,
+} from '@shared/loadMeter';
 import { describeMatrix } from '@shared/matrixShape';
 import { sessionLog } from '../sessionLog';
 import { PENDING_COLUMN, cellMissingBadges, cellTimeWarn, finalColumnKeys, issueIsBoardDone, issueIsDone, issueTimeWarn } from '@shared/columnMeta';
@@ -21,6 +30,7 @@ import { isAboveNormalPriority } from '@shared/priority';
 import { invalidateIssueStories } from '../issueStoryCache';
 import IssuePanel from '../components/IssuePanel';
 import { PointsSumBadge } from '../components/StoryPointsControl';
+import { LoadTrack } from '../components/LoadTrack';
 import SummaryDock from '../components/SummaryDock';
 import { RunSpinner, stopBoardRefresh } from '../components/ApiRunControls';
 import { InstantTip, showTitleIfCut } from '../components/InstantTip';
@@ -1870,6 +1880,11 @@ export default function BoardPage(props: Props) {
   const sprintTitle = sprintHeader.title;
   const sprintPeriod = sprintHeader.period;
   const sprintOutdated = sprintHeader.stale;
+  const sprintDaysLeft = daysUntil(latestSprintEnd(sprintCounts), localTodayIso(props.snapshotDate));
+  const boardLoad = useMemo(
+    () => collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys),
+    [sourceMatrix, doneStatusKeys, finalKeys],
+  );
   const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
   const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
   const headerBoardUrl = headerBoard ? trackerBoardUrl(headerBoard.trackerBoardId) : '';
@@ -3747,20 +3762,25 @@ export default function BoardPage(props: Props) {
                 open={filterGroupOpen.assignees}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, assignees: !prev.assignees }))}
                 items={[
-                  ...assigneeNames.map((name) => ({
-                    key: name,
-                    label: name,
-                    count: splitCount((issue) => (issue.assigneeDisplay || '').trim() === name.trim()),
-                    active: activeAssignees.has(name),
-                    pinned: pinnedAssignees.has(name),
-                    excluded: excludedAssignees.has(name),
-                    bold: props.participants.some(
-                      (person) => person.role === 'developer' && person.displayName.trim() === name.trim(),
-                    ),
-                    onClick: () => selectLeft('assignee', name),
-                    onClear: () => excludeLeft('assignee', name),
-                    onPin: () => pinLeft('assignee', name),
-                  })),
+                  ...orderPersonFilters(
+                    assigneeNames.map((name) => ({
+                      key: name,
+                      label: name,
+                      count: splitCount((issue) => (issue.assigneeDisplay || '').trim() === name.trim()),
+                      active: activeAssignees.has(name),
+                      pinned: pinnedAssignees.has(name),
+                      excluded: excludedAssignees.has(name),
+                      bold: props.participants.some(
+                        (person) => person.role === 'developer' && person.displayName.trim() === name.trim(),
+                      ),
+                      meter: boardLoad.byAssignee.get(name.trim()) || EMPTY_LOAD_METER,
+                      onClick: () => selectLeft('assignee', name),
+                      onClear: () => excludeLeft('assignee', name),
+                      onPin: () => pinLeft('assignee', name),
+                    })),
+                    ['developer', 'qa', 'other'],
+                    props.participants,
+                  ),
                   {
                     key: UNASSIGNED_FILTER,
                     label: 'Не назначено',
@@ -3769,6 +3789,7 @@ export default function BoardPage(props: Props) {
                     pinned: pinnedAssignees.has(UNASSIGNED_FILTER),
                     excluded: excludedAssignees.has(UNASSIGNED_FILTER),
                     danger: true,
+                    meter: boardLoad.unassignedAssignee,
                     onClick: () => selectLeft('assignee', UNASSIGNED_FILTER),
                     onClear: () => excludeLeft('assignee', UNASSIGNED_FILTER),
                     onPin: () => pinLeft('assignee', UNASSIGNED_FILTER),
@@ -3780,20 +3801,25 @@ export default function BoardPage(props: Props) {
                 open={filterGroupOpen.reviewers}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, reviewers: !prev.reviewers }))}
                 items={[
-                  ...reviewerCounts.map((r) => ({
-                    key: r.name,
-                    label: r.name,
-                    count: splitCount((issue) => (issue.reviewerDisplay || '').trim() === r.name.trim()),
-                    active: activeReviewers.has(r.name),
-                    pinned: pinnedReviewers.has(r.name),
-                    excluded: excludedReviewers.has(r.name),
-                    bold: props.participants.some(
-                      (person) => person.role === 'developer' && person.displayName.trim() === r.name.trim(),
-                    ),
-                    onClick: () => selectLeft('reviewer', r.name),
-                    onClear: () => excludeLeft('reviewer', r.name),
-                    onPin: () => pinLeft('reviewer', r.name),
-                  })),
+                  ...orderPersonFilters(
+                    reviewerCounts.map((r) => ({
+                      key: r.name,
+                      label: r.name,
+                      count: splitCount((issue) => (issue.reviewerDisplay || '').trim() === r.name.trim()),
+                      active: activeReviewers.has(r.name),
+                      pinned: pinnedReviewers.has(r.name),
+                      excluded: excludedReviewers.has(r.name),
+                      bold: props.participants.some(
+                        (person) => person.role === 'developer' && person.displayName.trim() === r.name.trim(),
+                      ),
+                      meter: boardLoad.byAssignee.get(r.name.trim()) || EMPTY_LOAD_METER,
+                      onClick: () => selectLeft('reviewer', r.name),
+                      onClear: () => excludeLeft('reviewer', r.name),
+                      onPin: () => pinLeft('reviewer', r.name),
+                    })),
+                    ['developer', 'qa', 'other'],
+                    props.participants,
+                  ),
                   {
                     key: UNASSIGNED_FILTER,
                     label: 'Не назначено',
@@ -3802,6 +3828,7 @@ export default function BoardPage(props: Props) {
                     pinned: pinnedReviewers.has(UNASSIGNED_FILTER),
                     excluded: excludedReviewers.has(UNASSIGNED_FILTER),
                     danger: true,
+                    meter: boardLoad.unassignedReviewer,
                     onClick: () => selectLeft('reviewer', UNASSIGNED_FILTER),
                     onClear: () => excludeLeft('reviewer', UNASSIGNED_FILTER),
                     onPin: () => pinLeft('reviewer', UNASSIGNED_FILTER),
@@ -3813,20 +3840,25 @@ export default function BoardPage(props: Props) {
                 open={filterGroupOpen.qa}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, qa: !prev.qa }))}
                 items={[
-                  ...qaCounts.map((q) => ({
-                    key: q.name,
-                    label: q.name,
-                    count: splitCount((issue) => (issue.qaDisplay || '').trim() === q.name.trim()),
-                    active: activeQas.has(q.name),
-                    pinned: pinnedQas.has(q.name),
-                    excluded: excludedQas.has(q.name),
-                    bold: props.participants.some(
-                      (person) => person.role === 'qa' && person.displayName.trim() === q.name.trim(),
-                    ),
-                    onClick: () => selectLeft('qa', q.name),
-                    onClear: () => excludeLeft('qa', q.name),
-                    onPin: () => pinLeft('qa', q.name),
-                  })),
+                  ...orderPersonFilters(
+                    qaCounts.map((q) => ({
+                      key: q.name,
+                      label: q.name,
+                      count: splitCount((issue) => (issue.qaDisplay || '').trim() === q.name.trim()),
+                      active: activeQas.has(q.name),
+                      pinned: pinnedQas.has(q.name),
+                      excluded: excludedQas.has(q.name),
+                      bold: props.participants.some(
+                        (person) => person.role === 'qa' && person.displayName.trim() === q.name.trim(),
+                      ),
+                      meter: boardLoad.byAssignee.get(q.name.trim()) || EMPTY_LOAD_METER,
+                      onClick: () => selectLeft('qa', q.name),
+                      onClear: () => excludeLeft('qa', q.name),
+                      onPin: () => pinLeft('qa', q.name),
+                    })),
+                    ['qa', 'developer', 'other'],
+                    props.participants,
+                  ),
                   {
                     key: UNASSIGNED_FILTER,
                     label: 'Не назначено',
@@ -3835,6 +3867,7 @@ export default function BoardPage(props: Props) {
                     pinned: pinnedQas.has(UNASSIGNED_FILTER),
                     excluded: excludedQas.has(UNASSIGNED_FILTER),
                     danger: true,
+                    meter: boardLoad.unassignedQa,
                     onClick: () => selectLeft('qa', UNASSIGNED_FILTER),
                     onClear: () => excludeLeft('qa', UNASSIGNED_FILTER),
                     onPin: () => pinLeft('qa', UNASSIGNED_FILTER),
@@ -3849,18 +3882,24 @@ export default function BoardPage(props: Props) {
                 items={
                   authorNames.length
                     ? [
-                        ...authorNames.map((name) => ({
-                          key: name,
-                          label: name,
-                          count: splitCount((issue) => (issue.authorDisplay || '').trim() === name),
-                          active: activeAuthors.has(name),
-                          pinned: pinnedAuthors.has(name),
-                          excluded: excludedAuthors.has(name),
-                          bold: props.participants.some((person) => person.displayName.trim() === name),
-                          onClick: () => selectLeft('author', name),
-                          onClear: () => excludeLeft('author', name),
-                          onPin: () => pinLeft('author', name),
-                        })),
+                        ...orderPersonFilters(
+                          authorNames.map((name) => ({
+                            key: name,
+                            label: name,
+                            count: splitCount((issue) => (issue.authorDisplay || '').trim() === name),
+                            active: activeAuthors.has(name),
+                            pinned: pinnedAuthors.has(name),
+                            excluded: excludedAuthors.has(name),
+                            bold: props.participants.some((person) => person.displayName.trim() === name),
+                            meter: boardLoad.byAssignee.get(name.trim()) || EMPTY_LOAD_METER,
+                            onClick: () => selectLeft('author', name),
+                            onClear: () => excludeLeft('author', name),
+                            onPin: () => pinLeft('author', name),
+                          })),
+                          ['other', 'ai', 'developer', 'qa'],
+                          props.participants,
+                          true,
+                        ),
                         {
                           key: UNASSIGNED_FILTER,
                           label: 'Не назначено',
@@ -3869,6 +3908,7 @@ export default function BoardPage(props: Props) {
                           pinned: pinnedAuthors.has(UNASSIGNED_FILTER),
                           excluded: excludedAuthors.has(UNASSIGNED_FILTER),
                           danger: true,
+                          meter: boardLoad.unassignedAuthor,
                           onClick: () => selectLeft('author', UNASSIGNED_FILTER),
                           onClear: () => excludeLeft('author', UNASSIGNED_FILTER),
                           onPin: () => pinLeft('author', UNASSIGNED_FILTER),
@@ -4444,11 +4484,15 @@ export default function BoardPage(props: Props) {
                   const sourceRow = sourceMatrix.developers.find(
                     (r) => r.developer.id === row.developer.id,
                   );
-                  const nameColor = resolveDeveloperRowColor(
-                    row.developer.color,
-                    sourceRow?.counts || row.counts,
-                    columns,
-                  );
+                  const away = row.developer.onVacation;
+                  const rowMeter =
+                    (sourceRow && boardLoad.byRowId.get(sourceRow.developer.id)) ||
+                    boardLoad.byRowId.get(row.developer.id) ||
+                    EMPTY_LOAD_METER;
+                  const manualColor = developerToneHex(row.developer.color);
+                  const nameColor = away
+                    ? '#e5e7eb'
+                    : manualColor ?? autoRowColor(rowMeter.openTasks, sprintDaysLeft);
                   const rowIssues = columns.flatMap(
                     (column) => row.issuesByColumn[column.statusKey] || [],
                   );
@@ -4460,7 +4504,6 @@ export default function BoardPage(props: Props) {
                   const totalSelected = isCellSelected(row.developer.id, null);
                   const pendingSelected = isCellSelected(row.developer.id, PENDING_COLUMN);
                   const rowFixed = row.developer.id < 0;
-                  const away = row.developer.onVacation;
                   const edgeTop = rowIndex === 0 ? 'bro-edge-top' : '';
                   const edgeRight = 'bro-edge-right';
                   const soleColumn = slots.length === 0 && !showPending;
@@ -4471,11 +4514,11 @@ export default function BoardPage(props: Props) {
                         onDrop={(e) => dropRow(e, row.developer.id)}
                         onMouseEnter={() => setTableHover({ row: row.developer.id, col: 'name' })}
                         className={`sticky left-0 z-10 relative h-px border-b border-black p-0 ${nameColBorder} ${nameColW} ${shade(row.developer.id, 'name')} ${rowDropMark(row.developer.id)}`}
-                        style={{ backgroundColor: away ? '#e5e7eb' : nameColor }}
+                        style={{ backgroundColor: nameColor }}
                       >
                         <div className="relative h-full w-full">
                           <div
-                            className={`absolute inset-0 z-[1] flex items-center gap-1 px-1.5 ${
+                            className={`absolute inset-0 z-[1] flex items-center gap-1 px-1.5 pb-1.5 ${
                               reorderMode ? '' : 'cursor-pointer'
                             }`}
                             onClick={(event) => {
@@ -4541,6 +4584,7 @@ export default function BoardPage(props: Props) {
                               </button>
                             )}
                           </div>
+                          <LoadTrack meter={rowMeter} className="absolute inset-x-1 bottom-px z-[2] h-[3px]" />
                           <span className="bro-cell-spacer invisible block leading-none" aria-hidden>
                             0
                           </span>
@@ -5715,6 +5759,7 @@ function PersonFilterBlock(props: {
     excluded?: boolean;
     bold?: boolean;
     danger?: boolean;
+    meter?: LoadMeter;
     onClick: () => void;
     onClear?: () => void;
     onPin?: () => void;
@@ -5762,6 +5807,7 @@ function PersonFilterBlock(props: {
                 excluded={item.excluded}
                 bold={item.bold}
                 danger={item.danger}
+                meter={item.meter}
                 onClick={item.onClick}
                 onClear={item.onClear}
                 onPin={item.onPin}
@@ -5888,6 +5934,7 @@ function FilterRow(props: {
   excluded?: boolean;
   bold?: boolean;
   danger?: boolean;
+  meter?: LoadMeter;
   onClick: () => void;
   onClear?: () => void;
   onPin?: () => void;
@@ -5944,8 +5991,9 @@ function FilterRow(props: {
         title={props.label}
         onClick={gestures.onClick}
         onDoubleClick={gestures.onDoubleClick}
-        className="flex min-w-0 flex-1 items-center gap-1 text-left select-none"
+        className="flex min-w-0 flex-1 flex-col gap-0.5 text-left select-none"
       >
+        <span className="flex min-w-0 w-full items-center gap-1">
         <span className={`${labelClass} min-w-0 shrink truncate`}>{props.label}</span>
         <span
           aria-hidden
@@ -5968,6 +6016,8 @@ function FilterRow(props: {
         >
           {props.count.done}
         </span>
+        </span>
+        {props.meter && <LoadTrack meter={props.meter} className="h-[2px] w-full" />}
       </button>
       <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
         <button
@@ -6404,6 +6454,89 @@ function countUnassignedIssues(
     }
   }
   return n;
+}
+
+type StaffBucket = 'developer' | 'qa' | 'ai' | 'other';
+
+function staffBucket(name: string, people: Developer[], author: boolean): StaffBucket {
+  const person = people.find((item) => item.displayName.trim() === name.trim());
+  if (!person) return 'other';
+  if (author && (person.role === 'ai' || person.role === 'developer' || person.role === 'qa')) return person.role;
+  if (!author && (person.role === 'developer' || person.role === 'qa')) return person.role;
+  return 'other';
+}
+
+function orderPersonFilters<T extends { label: string; count: { open: number; done: number } }>(
+  items: T[],
+  order: StaffBucket[],
+  people: Developer[],
+  author = false,
+): T[] {
+  const rank = (label: string) => {
+    const index = order.indexOf(staffBucket(label, people, author));
+    return index === -1 ? order.length : index;
+  };
+  return [...items].sort((a, b) => {
+    const byRole = rank(a.label) - rank(b.label);
+    if (byRole) return byRole;
+    const byCount = b.count.open + b.count.done - (a.count.open + a.count.done);
+    if (byCount) return byCount;
+    return a.label.localeCompare(b.label, 'ru');
+  });
+}
+
+type BoardLoad = {
+  byRowId: Map<number, LoadMeter>;
+  byAssignee: Map<string, LoadMeter>;
+  unassignedAssignee: LoadMeter;
+  unassignedReviewer: LoadMeter;
+  unassignedQa: LoadMeter;
+  unassignedAuthor: LoadMeter;
+};
+
+function collectBoardLoad(
+  matrix: BoardMatrix | null,
+  doneStatusKeys: ReadonlySet<string>,
+  finalKeys: ReadonlySet<string> | null,
+): BoardLoad {
+  const byRowId = new Map<number, LoadMeter>();
+  const assigneeIssues = new Map<string, TrackerIssue[]>();
+  const unassignedAssignee: TrackerIssue[] = [];
+  const unassignedReviewer: TrackerIssue[] = [];
+  const unassignedQa: TrackerIssue[] = [];
+  const unassignedAuthor: TrackerIssue[] = [];
+  const seen = new Set<string>();
+  for (const row of matrix?.developers || []) {
+    const rowIssues: TrackerIssue[] = [];
+    for (const issues of Object.values(row.issuesByColumn || {})) {
+      for (const issue of issues || []) {
+        if (!issue || seen.has(issue.key)) continue;
+        seen.add(issue.key);
+        rowIssues.push(issue);
+        const assignee = (issue.assigneeDisplay || '').trim();
+        if (!assignee) unassignedAssignee.push(issue);
+        else {
+          const list = assigneeIssues.get(assignee) || [];
+          list.push(issue);
+          assigneeIssues.set(assignee, list);
+        }
+        if (!(issue.reviewerDisplay || '').trim()) unassignedReviewer.push(issue);
+        if (!(issue.qaDisplay || '').trim()) unassignedQa.push(issue);
+        if (!(issue.authorDisplay || '').trim()) unassignedAuthor.push(issue);
+      }
+    }
+    byRowId.set(row.developer.id, loadMeter(rowIssues, doneStatusKeys, finalKeys));
+  }
+  const byAssignee = new Map<string, LoadMeter>();
+  for (const [name, issues] of assigneeIssues) byAssignee.set(name, loadMeter(issues, doneStatusKeys, finalKeys));
+  return {
+    byRowId,
+    byAssignee,
+    unassignedAssignee: loadMeter(unassignedAssignee, doneStatusKeys, finalKeys),
+    unassignedReviewer: loadMeter(unassignedReviewer, doneStatusKeys, finalKeys),
+    unassignedQa: loadMeter(unassignedQa, doneStatusKeys, finalKeys),
+    unassignedAuthor: loadMeter(unassignedAuthor, doneStatusKeys, finalKeys),
+  };
 }
 
 /** Newest sprint first: later start, then later end, then higher Tracker id. */
