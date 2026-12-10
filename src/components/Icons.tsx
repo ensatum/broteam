@@ -144,6 +144,16 @@ export function ZapIcon({ className = 'h-4 w-4' }: { className?: string }) {
   );
 }
 
+/** Feather: chevrons-up — priority above «Средний» */
+export function PriorityIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...stroke} aria-hidden>
+      <polyline points="17 11 12 6 7 11" />
+      <polyline points="17 18 12 13 7 18" />
+    </svg>
+  );
+}
+
 /** Feather: paperclip */
 export function PaperclipIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
@@ -1105,6 +1115,23 @@ export function MissingRoleMark({
   );
 }
 
+/** Priority above «Средний». Solid so one task stays readable. */
+export function PriorityBadge({
+  size = 'sm',
+  className = '',
+}: {
+  size?: 'sm' | 'md';
+  className?: string;
+}) {
+  const sizeClass = size === 'sm' ? 'h-4 w-4' : 'h-[18px] w-[18px]';
+  const iconClass = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
+  return (
+    <span className={`inline-flex items-center justify-center text-[#b91c1c] ${sizeClass} ${className}`}>
+      <PriorityIcon className={iconClass} />
+    </span>
+  );
+}
+
 /** Clock without frame — muted gray */
 export function ClockBadge({
   title,
@@ -1200,7 +1227,7 @@ export function PastSprintBadge({
   );
 }
 
-export type CellBadgeKind = 'bookmark' | 'note' | 'points' | 'reviewer' | 'tester' | 'time' | 'sprint' | 'changes';
+export type CellBadgeKind = 'bookmark' | 'note' | 'points' | 'reviewer' | 'tester' | 'time' | 'priority' | 'sprint' | 'changes';
 
 function CellIconButton(props: {
   title: string;
@@ -1269,6 +1296,8 @@ export type CellBadgeModel = {
   pointsCount?: number;
   reviewerFilled?: boolean;
   testerFilled?: boolean;
+  highPriority?: boolean;
+  priorityCount?: number;
 };
 
 /**
@@ -1326,6 +1355,19 @@ export function CellBadgeStack(props: {
       </CellIconButton>,
     );
   }
+  if (model.highPriority) {
+    bottom.push(
+      <CellIconButton
+        key="priority"
+        title="Есть задачи с приоритетом выше среднего"
+        className="bro-heat-mark hover:brightness-75"
+        style={heatStyle(model.priorityCount || 1)}
+        onClick={() => pick('priority')}
+      >
+        <PriorityIcon className="h-3.5 w-3.5" />
+      </CellIconButton>,
+    );
+  }
   if (model.timeWarn) {
     bottom.push(
       <CellIconButton
@@ -1350,7 +1392,7 @@ export function CellBadgeStack(props: {
       </CellIconButton>,
     );
   }
-  if (!topLeft.length && !topRight.length && !bottom.length && !model.missingPoints && !props.edge) return null;
+  if (!topLeft.length && !topRight.length && !bottom.length && !model.missingPoints && !model.highPriority && !props.edge) return null;
 
   const micro: ReactNode[] = [];
   if (model.bookmarked) {
@@ -1388,6 +1430,18 @@ export function CellBadgeStack(props: {
         style={model.testerFilled ? dangerHeatStyle(model.testerCount || 1) : undefined}
       >
         <UserCheckIcon className="h-2 w-2" />
+      </span>,
+    );
+  }
+  if (model.highPriority) {
+    micro.push(
+      <span
+        key="priority"
+        title="Есть задачи с приоритетом выше среднего"
+        className="bro-heat-mark"
+        style={heatStyle(model.priorityCount || 1)}
+      >
+        <PriorityIcon className="h-2 w-2" />
       </span>,
     );
   }

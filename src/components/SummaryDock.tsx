@@ -38,7 +38,9 @@ import {
   UsersIcon,
   XIcon,
   ZapIcon,
+  PriorityBadge,
 } from './Icons';
+import { isAboveNormalPriority, priorityMarkTitle } from '@shared/priority';
 import { CopyIssueButton } from './IssuePanel';
 import { LoadBar } from './LoadBar';
 import { RunSpinner, stopMatchingRuns } from './ApiRunControls';
@@ -1440,6 +1442,11 @@ function SummaryCard(props: {
         <CopyIssueButton issueKey={row.key} url={row.url} summary={row.summary} />
         <span className="min-w-0 flex-1" />
         <div className="flex shrink-0 items-center gap-1">
+          {isAboveNormalPriority(row) && (
+            <InstantTip text={priorityMarkTitle(row.priorityDisplay)}>
+              <PriorityBadge />
+            </InstantTip>
+          )}
           <StoryPointsControl
             value={row.storyPoints}
             onApply={props.onAssignPoints}

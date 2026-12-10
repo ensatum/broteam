@@ -9,6 +9,7 @@ import type {
 import { keepStatuses } from '../shared/boardColumns';
 import { excludedTypeKeys } from '../shared/issueTypeFilter';
 import { collectPersonMatchKeys } from '../shared/personDisplay';
+import { priorityFields } from '../shared/priority';
 import { trackRequestEnd, trackRequestStart } from './trackerActivity';
 import { noteRunRequest } from './trackerRuns';
 import {
@@ -129,6 +130,7 @@ function workflowBindings(workflows: unknown): Array<{ id: string; types: Workfl
 
 export class TrackerClient {
   private statusTypes: Map<string, string> | null = null;
+  private priorityOrders: Map<string, number> | null = null;
   private fields = new Map<string, { name: string; type: string }>();
 
   constructor(private connection: TrackerConnection) {}
@@ -136,6 +138,7 @@ export class TrackerClient {
   updateConnection(connection: TrackerConnection): void {
     this.connection = connection;
     this.statusTypes = null;
+    this.priorityOrders = null;
     this.fields.clear();
   }
 
@@ -514,6 +517,18 @@ export class TrackerClient {
     return types;
   }
 
+  private async loadPriorityOrders(): Promise<Map<string, number>> {
+    if (this.priorityOrders) return this.priorityOrders;
+    const list = await this.request<Array<{ key?: string; order?: number }>>('/v2/priorities');
+    const orders = new Map<string, number>();
+    for (const row of list) {
+      const key = (row.key || '').trim();
+      if (key && Number.isFinite(row.order)) orders.set(key, Number(row.order));
+    }
+    this.priorityOrders = orders;
+    return orders;
+  }
+
   async getBoardColumns(
     boardId: number,
     queueKey?: string,
@@ -696,7 +711,10 @@ export class TrackerClient {
     const issues: TrackerIssue[] = [];
     let page = 1;
     const now = Date.now();
-    const statusTypes = await this.loadStatusTypes().catch(() => new Map<string, string>());
+    const [statusTypes, orders] = await Promise.all([
+      this.loadStatusTypes().catch(() => new Map<string, string>()),
+      this.loadPriorityOrders().catch(() => new Map<string, number>()),
+    ]);
     while (page <= 50) {
       const batch = await this.request<RawTrackerIssue[]>('/v2/issues/_search', {
         method: 'POST',
@@ -704,7 +722,7 @@ export class TrackerClient {
         body: { query },
       });
       for (const issue of batch) {
-        issues.push(mapTrackerIssue(issue, now, statusTypes));
+        issues.push(mapTrackerIssue(issue, now, statusTypes, orders));
       }
       if (batch.length < 100) break;
       page += 1;
@@ -714,8 +732,11 @@ export class TrackerClient {
 
   async getIssue(issueId: string): Promise<TrackerIssue> {
     const issue = await this.request<RawTrackerIssue>(`/v2/issues/${issueId}`);
-    const statusTypes = await this.loadStatusTypes().catch(() => new Map<string, string>());
-    return mapTrackerIssue(issue, Date.now(), statusTypes);
+    const [statusTypes, orders] = await Promise.all([
+      this.loadStatusTypes().catch(() => new Map<string, string>()),
+      this.loadPriorityOrders().catch(() => new Map<string, number>()),
+    ]);
+    return mapTrackerIssue(issue, Date.now(), statusTypes, orders);
   }
 
   async setIssueRole(
@@ -1094,6 +1115,7 @@ type RawTrackerIssue = {
   boards?: Array<{ id?: number | string; name?: string | null }> | null;
   storyPoints?: number | null;
   epic?: { key?: string; display?: string } | null;
+  priority?: { key?: string; display?: string } | null;
 };
 
 export function isReactionComment(text: string | null | undefined, type?: string | null): boolean {
@@ -1109,6 +1131,7 @@ function mapTrackerIssue(
   issue: RawTrackerIssue,
   now: number,
   statusTypes?: Map<string, string>,
+  orders?: Map<string, number>,
 ): TrackerIssue {
   const rawId = issue.assignee?.id != null ? String(issue.assignee.id) : null;
   const looksLikeUid = rawId != null && /^\d+$/.test(rawId);
@@ -1157,6 +1180,7 @@ function mapTrackerIssue(
     boardIds,
     storyPoints: storyPointsOf(issue.storyPoints),
     ...epicOf(issue.epic),
+    ...priorityFields(issue.priority, orders),
   };
 }
 

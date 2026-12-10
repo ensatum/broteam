@@ -17,6 +17,7 @@ import { sessionLog } from '../sessionLog';
 import { PENDING_COLUMN, cellMissingBadges, cellTimeWarn, finalColumnKeys, issueIsBoardDone, issueIsDone, issueTimeWarn } from '@shared/columnMeta';
 import { staleNewTaskNote, changeStillOpen } from '@shared/issueChanges';
 import { storyPointsTotal, type StoryPointsSum } from '@shared/storyPoints';
+import { isAboveNormalPriority } from '@shared/priority';
 import { invalidateIssueStories } from '../issueStoryCache';
 import IssuePanel from '../components/IssuePanel';
 import { PointsSumBadge } from '../components/StoryPointsControl';
@@ -46,6 +47,7 @@ import {
   ShuffleIcon,
   FilterIcon,
   ClockIcon,
+  PriorityIcon,
   CalendarIcon,
   EyeOffIcon,
   ToggleLeftIcon,
@@ -644,6 +646,7 @@ export default function BoardPage(props: Props) {
   const missingReviewerOn = activeIcon === 'reviewer' || pinnedIcons.has('reviewer');
   const missingQaOn = activeIcon === 'tester' || pinnedIcons.has('tester');
   const timeWarnOn = activeIcon === 'time' || pinnedIcons.has('time');
+  const highPriorityOn = activeIcon === 'priority' || pinnedIcons.has('priority');
   const otherSprintOn = activeIcon === 'sprint' || pinnedIcons.has('sprint');
   const changesOn = activeIcon === 'changes' || pinnedIcons.has('changes');
   const [showDoneIssues, setShowDoneIssues] = useState(loadShowDone);
@@ -699,6 +702,7 @@ export default function BoardPage(props: Props) {
   const missingReviewerFilter = appliedIcon === 'reviewer' || appliedPinnedIcons.has('reviewer');
   const missingQaFilter = appliedIcon === 'tester' || appliedPinnedIcons.has('tester');
   const timeWarnFilter = appliedIcon === 'time' || appliedPinnedIcons.has('time');
+  const highPriorityFilter = appliedIcon === 'priority' || appliedPinnedIcons.has('priority');
   const otherSprintFilter = appliedIcon === 'sprint' || appliedPinnedIcons.has('sprint');
   const changesFilter = appliedIcon === 'changes' || appliedPinnedIcons.has('changes');
   const [doneStatusKeys, setDoneStatusKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -3364,6 +3368,7 @@ export default function BoardPage(props: Props) {
     listedIssues,
     (issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys) && issueTimeWarn(issue) != null,
   );
+  const detailHighPriorityCount = uniqueIssueCount(listedIssues, (issue) => isAboveNormalPriority(issue));
   const detailOtherSprintCount = uniqueIssueCount(
     listedIssues,
     (issue) =>
@@ -3411,6 +3416,7 @@ export default function BoardPage(props: Props) {
           ) {
             return false;
           }
+          if (highPriorityFilter && !isAboveNormalPriority(issue)) return false;
           if (
             otherSprintFilter &&
             (issueIsBoardDone(issue, doneStatusKeys, finalKeys) ||
@@ -3456,6 +3462,7 @@ export default function BoardPage(props: Props) {
       missingReviewerFilter={missingReviewerOn}
       missingQaFilter={missingQaOn}
       timeWarnFilter={timeWarnOn}
+      highPriorityFilter={highPriorityOn}
       otherSprintFilter={otherSprintOn}
       changesFilter={changesOn}
       listNoteFilter={noteFilter}
@@ -3464,6 +3471,7 @@ export default function BoardPage(props: Props) {
       listMissingReviewerFilter={missingReviewerFilter}
       listMissingQaFilter={missingQaFilter}
       listTimeWarnFilter={timeWarnFilter}
+      listHighPriorityFilter={highPriorityFilter}
       listOtherSprintFilter={otherSprintFilter}
       listChangesFilter={changesFilter}
       changeByKey={changeByKey}
@@ -3473,6 +3481,7 @@ export default function BoardPage(props: Props) {
       missingReviewerCount={detailMissingReviewerCount}
       missingQaCount={detailMissingQaCount}
       timeWarnCount={detailTimeWarnCount}
+      highPriorityCount={detailHighPriorityCount}
       otherSprintCount={detailOtherSprintCount}
       notePinned={pinnedIcons.has('note')}
       bookmarkPinned={pinnedIcons.has('bookmark')}
@@ -3480,6 +3489,7 @@ export default function BoardPage(props: Props) {
       reviewerPinned={pinnedIcons.has('reviewer')}
       qaPinned={pinnedIcons.has('tester')}
       timePinned={pinnedIcons.has('time')}
+      priorityPinned={pinnedIcons.has('priority')}
       sprintPinned={pinnedIcons.has('sprint')}
       onToggleNoteFilter={() => clickIconFilter('note')}
       onToggleBookmarkFilter={() => clickIconFilter('bookmark')}
@@ -3487,6 +3497,7 @@ export default function BoardPage(props: Props) {
       onToggleMissingReviewer={() => clickIconFilter('reviewer')}
       onToggleMissingQa={() => clickIconFilter('tester')}
       onToggleTimeWarn={() => clickIconFilter('time')}
+      onToggleHighPriority={() => clickIconFilter('priority')}
       onToggleOtherSprint={() => clickIconFilter('sprint')}
       onToggleChangesFilter={() => clickIconFilter('changes')}
       changesPinned={pinnedIcons.has('changes')}
@@ -3496,6 +3507,7 @@ export default function BoardPage(props: Props) {
       onPinMissingReviewer={() => pinIconFilter('reviewer')}
       onPinMissingQa={() => pinIconFilter('tester')}
       onPinTimeWarn={() => pinIconFilter('time')}
+      onPinHighPriority={() => pinIconFilter('priority')}
       onPinOtherSprint={() => pinIconFilter('sprint')}
       onPinChangesFilter={() => pinIconFilter('changes')}
       expandedKeys={expandedKeys}
@@ -4591,6 +4603,8 @@ export default function BoardPage(props: Props) {
                           reviewerCount: issues.filter((issue) => !issue.reviewerDisplay?.trim()).length,
                           testerCount: issues.filter((issue) => !issue.qaDisplay?.trim()).length,
                           timeCount: activeIssues.filter((issue) => issueTimeWarn(issue) != null).length,
+                          priorityCount: issues.filter((issue) => isAboveNormalPriority(issue)).length,
+                          highPriority: issues.some((issue) => isAboveNormalPriority(issue)),
                           sprintCount: activeIssues.filter(
                             (issue) => issue.sprintId != null && issue.sprintId !== currentSprintId,
                           ).length,
@@ -5136,6 +5150,7 @@ function TasksDock(props: {
   missingReviewerFilter: boolean;
   missingQaFilter: boolean;
   timeWarnFilter: boolean;
+  highPriorityFilter: boolean;
   otherSprintFilter: boolean;
   changesFilter: boolean;
   listNoteFilter: boolean;
@@ -5144,6 +5159,7 @@ function TasksDock(props: {
   listMissingReviewerFilter: boolean;
   listMissingQaFilter: boolean;
   listTimeWarnFilter: boolean;
+  listHighPriorityFilter: boolean;
   listOtherSprintFilter: boolean;
   listChangesFilter: boolean;
   changeByKey: Map<string, { text: string; at: string; seen?: boolean }>;
@@ -5155,12 +5171,14 @@ function TasksDock(props: {
   reviewerPinned: boolean;
   qaPinned: boolean;
   timePinned: boolean;
+  priorityPinned: boolean;
   sprintPinned: boolean;
   changesPinned: boolean;
   missingPointsCount: number;
   missingReviewerCount: number;
   missingQaCount: number;
   timeWarnCount: number;
+  highPriorityCount: number;
   otherSprintCount: number;
   onToggleNoteFilter: () => void;
   onToggleBookmarkFilter: () => void;
@@ -5168,6 +5186,7 @@ function TasksDock(props: {
   onToggleMissingReviewer: () => void;
   onToggleMissingQa: () => void;
   onToggleTimeWarn: () => void;
+  onToggleHighPriority: () => void;
   onToggleOtherSprint: () => void;
   onToggleChangesFilter: () => void;
   onPinChangesFilter: () => void;
@@ -5177,6 +5196,7 @@ function TasksDock(props: {
   onPinMissingReviewer: () => void;
   onPinMissingQa: () => void;
   onPinTimeWarn: () => void;
+  onPinHighPriority: () => void;
   onPinOtherSprint: () => void;
   showDone: boolean;
   onToggleShowDone: () => void;
@@ -5337,6 +5357,17 @@ function TasksDock(props: {
               {props.timeWarnCount}
             </FilterIconButton>
             <FilterIconButton
+              title={filterTip(props.highPriorityFilter, 'Приоритет выше среднего')}
+              active={props.highPriorityFilter}
+              pinned={props.priorityPinned}
+              className={filterButtonClass(props.highPriorityFilter, props.priorityPinned)}
+              onClick={props.onToggleHighPriority}
+              onPin={props.onPinHighPriority}
+            >
+              <PriorityIcon className={filterIconClass(props.priorityPinned)} />
+              {props.highPriorityCount}
+            </FilterIconButton>
+            <FilterIconButton
               title={filterTip(props.otherSprintFilter, 'Чужой спринт')}
               active={props.otherSprintFilter}
               pinned={props.sprintPinned}
@@ -5474,6 +5505,7 @@ function TasksDock(props: {
               onlyMissingReviewer={props.listMissingReviewerFilter}
               onlyMissingQa={props.listMissingQaFilter}
               onlyTimeWarn={props.listTimeWarnFilter}
+              onlyHighPriority={props.listHighPriorityFilter}
               onlyOtherSprint={props.listOtherSprintFilter}
               onlyWithChanges={props.listChangesFilter}
               changeByKey={props.changeByKey}

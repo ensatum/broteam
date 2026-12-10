@@ -22,6 +22,7 @@ import {
   MissingRoleMark,
   ClockBadge,
   PastSprintBadge,
+  PriorityBadge,
   NoteClipboardButton,
   RefreshIcon,
   BellOffIcon,
@@ -39,6 +40,7 @@ import { BoardFilterBadge, FILTER_BADGE_GRAY, StatusFilterBadge } from './Filter
 import { MarkdownSurface, type MarkdownHandle } from './MarkdownSurface';
 import { QuickComment } from './QuickComment';
 import { sortIssues, type ListSort } from './ListSort';
+import { isAboveNormalPriority, priorityMarkTitle } from '@shared/priority';
 import {
   invalidateIssueStories,
   readIssueStory,
@@ -85,6 +87,7 @@ type Props = {
   onlyMissingReviewer?: boolean;
   onlyMissingQa?: boolean;
   onlyTimeWarn?: boolean;
+  onlyHighPriority?: boolean;
   onlyOtherSprint?: boolean;
   onlyWithChanges?: boolean;
   changeByKey?: ReadonlyMap<string, { text: string; at: string; seen?: boolean }>;
@@ -301,6 +304,9 @@ export default function IssuePanel(props: Props) {
         (issue) => !issueIsBoardDone(issue, props.doneStatusKeys, props.finalKeys) && issueTimeWarn(issue) != null,
       );
     }
+    if (props.onlyHighPriority) {
+      matched = matched.filter((issue) => isAboveNormalPriority(issue));
+    }
     if (props.onlyOtherSprint) {
       matched = matched.filter(
         (issue) =>
@@ -327,6 +333,7 @@ export default function IssuePanel(props: Props) {
     props.onlyMissingReviewer,
     props.onlyMissingQa,
     props.onlyTimeWarn,
+    props.onlyHighPriority,
     props.onlyOtherSprint,
     props.onlyWithChanges,
     props.changeByKey,
@@ -645,6 +652,11 @@ export default function IssuePanel(props: Props) {
           };
           const marks = (
             <>
+              {isAboveNormalPriority(issue) && (
+                <InstantTip text={priorityMarkTitle(issue.priorityDisplay)}>
+                  <PriorityBadge />
+                </InstantTip>
+              )}
               {badges.missingTester && (
                 <MissingRoleMark kind="tester" tone={badges.testerTone} title="Нет тестировщика" />
               )}

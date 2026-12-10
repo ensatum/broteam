@@ -194,6 +194,12 @@ export type TrackerIssue = {
   epicDisplay?: string | null;
   /** Agile board ids the issue is on (from Tracker `boards`) */
   boardIds?: number[];
+  /** Tracker priority key (`blocker`, `critical`, …). Missing until the task is loaded again. */
+  priorityKey?: string | null;
+  /** Tracker priority title («Блокер», «Критичный», …). */
+  priorityDisplay?: string | null;
+  /** Tracker priority `order`. A larger number is more urgent. Missing until the catalog is read. */
+  priorityOrder?: number | null;
 };
 
 export type IssueNote = {

@@ -419,6 +419,9 @@ export async function refreshSummaryIssue(
     storyPoints: issue.storyPoints ?? null,
     epicKey: issue.epicKey ?? null,
     epicDisplay: issue.epicDisplay ?? null,
+    priorityKey: issue.priorityKey ?? null,
+    priorityDisplay: issue.priorityDisplay ?? null,
+    priorityOrder: issue.priorityOrder ?? null,
     trackerBoardIds: issue.boardIds || [],
   });
   const index = payload.issues.findIndex((item) => item.key === issueKey);
@@ -887,6 +890,9 @@ type SummaryIssue = {
   epicDisplay?: string | null;
   trackerBoardIds?: number[];
   boardIds?: number[];
+  priorityKey?: string | null;
+  priorityDisplay?: string | null;
+  priorityOrder?: number | null;
 };
 
 type SummaryCachePayload = {
@@ -926,6 +932,13 @@ function snapshotIssue(issue: SummaryIssue): SummaryIssue {
     ...('storyPoints' in issue ? { storyPoints: issue.storyPoints ?? null } : {}),
     ...('epicKey' in issue
       ? { epicKey: issue.epicKey ?? null, epicDisplay: issue.epicDisplay ?? null }
+      : {}),
+    ...('priorityKey' in issue || 'priorityOrder' in issue
+      ? {
+          priorityKey: issue.priorityKey ?? null,
+          priorityDisplay: issue.priorityDisplay ?? null,
+          priorityOrder: issue.priorityOrder ?? null,
+        }
       : {}),
     ...trackerBoardIdsOf(issue),
   };
@@ -1476,6 +1489,13 @@ function interpretIssue(
     ...('storyPoints' in issue ? { storyPoints: issue.storyPoints ?? null } : {}),
     ...('epicKey' in issue
       ? { epicKey: issue.epicKey ?? null, epicDisplay: issue.epicDisplay ?? null }
+      : {}),
+    ...('priorityKey' in issue || 'priorityOrder' in issue
+      ? {
+          priorityKey: issue.priorityKey ?? null,
+          priorityDisplay: issue.priorityDisplay ?? null,
+          priorityOrder: issue.priorityOrder ?? null,
+        }
       : {}),
     ...trackerBoardIdsOf(issue),
   };

@@ -134,6 +134,12 @@ export type SummaryRow = {
   epicDisplay?: string | null;
   /** Tracker board ids this task sits on. Missing until the summary is collected again. */
   trackerBoardIds?: number[];
+  /** Tracker priority key. Missing until the summary is collected again. */
+  priorityKey?: string | null;
+  /** Tracker priority title. */
+  priorityDisplay?: string | null;
+  /** Tracker priority `order`. A larger number is more urgent. */
+  priorityOrder?: number | null;
 };
 
 export function isoDate(date: Date): string {

@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { TrackerIssue } from '@shared/types';
+import { priorityOrderOf } from '@shared/priority';
 
-export type ListSortKey = 'created' | 'activity' | 'number' | 'assignee' | 'reviewer' | 'qa';
+export type ListSortKey = 'created' | 'activity' | 'number' | 'priority' | 'assignee' | 'reviewer' | 'qa';
 export type ListSortDir = 'asc' | 'desc';
 export type ListSort = { key: ListSortKey; dir: ListSortDir };
 
@@ -12,13 +13,14 @@ const OPTIONS: Array<{ key: ListSortKey; label: string; title?: string; hint?: s
   { key: 'created', label: 'Создана' },
   { key: 'activity', label: 'Активность' },
   { key: 'number', label: 'Номер' },
+  { key: 'priority', label: 'Приоритет' },
   { key: 'assignee', label: 'Исполнитель' },
   { key: 'reviewer', label: 'Ревьюер' },
   { key: 'qa', label: 'QA', title: 'Тестировщик, поле QA', hint: 'тестировщик' },
 ];
 
 export function defaultSortDir(key: ListSortKey): ListSortDir {
-  return key === 'created' || key === 'activity' ? 'desc' : 'asc';
+  return key === 'created' || key === 'activity' || key === 'priority' ? 'desc' : 'asc';
 }
 
 export function loadListSort(): ListSort {
@@ -87,6 +89,8 @@ export function sortIssues(
     else if (sort.key === 'number') {
       const delta = issueNumber(a.key) - issueNumber(b.key);
       cmp = sort.dir === 'asc' ? delta : -delta;
+    } else if (sort.key === 'priority') {
+      cmp = cmpMissingLast(priorityOrderOf(a), priorityOrderOf(b), sort.dir);
     } else if (sort.key === 'assignee') cmp = cmpText(a.assigneeDisplay || '', b.assigneeDisplay || '', sort.dir);
     else if (sort.key === 'reviewer') cmp = cmpText(a.reviewerDisplay || '', b.reviewerDisplay || '', sort.dir);
     else cmp = cmpText(a.qaDisplay || '', b.qaDisplay || '', sort.dir);
