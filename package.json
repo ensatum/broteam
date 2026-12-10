@@ -1,9 +1,9 @@
 {
   "name": "bro-team",
-  "version": "2026.22.282",
+  "version": "2026.22.283",
   "broteam": {
     "release": 22,
-    "build": 282
+    "build": 283
   },
   "description": "BroTeam — доска задач по Yandex Tracker",
   "homepage": "https://github.com/ensatum/broteam",
