@@ -3649,17 +3649,6 @@ export default function BoardPage(props: Props) {
               </span>
               <button
                 type="button"
-                title="Свернуть все"
-                disabled={Object.values(filterGroupOpen).every((open) => !open)}
-                className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
-                onClick={() =>
-                  setFilterGroupOpen({ sprints: false, assignees: false, reviewers: false, qa: false, authors: false })
-                }
-              >
-                <FilterGroupsMinimizeIcon />
-              </button>
-              <button
-                type="button"
                 title="Развернуть все"
                 disabled={Object.values(filterGroupOpen).every(Boolean)}
                 className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
@@ -3668,6 +3657,17 @@ export default function BoardPage(props: Props) {
                 }
               >
                 <FilterGroupsMaximizeIcon />
+              </button>
+              <button
+                type="button"
+                title="Свернуть все"
+                disabled={Object.values(filterGroupOpen).every((open) => !open)}
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
+                onClick={() =>
+                  setFilterGroupOpen({ sprints: false, assignees: false, reviewers: false, qa: false, authors: false })
+                }
+              >
+                <FilterGroupsMinimizeIcon />
               </button>
               <button
                 type="button"
