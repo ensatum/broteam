@@ -40,7 +40,7 @@ import {
   ZapIcon,
   PriorityBadge,
 } from './Icons';
-import { isAboveNormalPriority, priorityMarkTitle } from '@shared/priority';
+import { isAboveNormalPriority, priorityMarkTitle, priorityOrderOf } from '@shared/priority';
 import { CopyIssueButton } from './IssuePanel';
 import { LoadBar } from './LoadBar';
 import { RunSpinner, stopMatchingRuns } from './ApiRunControls';
@@ -59,7 +59,7 @@ import {
   writeIssueStory,
 } from '../issueStoryCache';
 
-type SummarySortKey = 'taken' | 'done' | 'created' | 'activity' | 'number' | 'assignee' | 'summary';
+type SummarySortKey = 'taken' | 'done' | 'created' | 'activity' | 'number' | 'priority' | 'assignee' | 'summary';
 type SummarySort = { key: SummarySortKey; dir: 'asc' | 'desc' };
 
 const SORTS: Array<{ key: SummarySortKey; label: string }> = [
@@ -68,6 +68,7 @@ const SORTS: Array<{ key: SummarySortKey; label: string }> = [
   { key: 'created', label: 'Создана' },
   { key: 'activity', label: 'Активность' },
   { key: 'number', label: 'Номер' },
+  { key: 'priority', label: 'Приоритет' },
   { key: 'assignee', label: 'Исполнитель' },
   { key: 'summary', label: 'Название' },
 ];
@@ -1809,9 +1810,12 @@ function formatStamp(iso: string | null): string {
 }
 
 function sortRows(rows: SummaryRow[], sort: SummarySort): SummaryRow[] {
-  if (sort.key === 'activity') {
+  if (sort.key === 'activity' || sort.key === 'priority') {
     return [...rows].sort((a, b) => {
-      const cmp = cmpMissingLast(activityStamp(a), activityStamp(b), sort.dir);
+      const cmp =
+        sort.key === 'priority'
+          ? cmpMissingLast(priorityOrderOf(a), priorityOrderOf(b), sort.dir)
+          : cmpMissingLast(activityStamp(a), activityStamp(b), sort.dir);
       return cmp || a.key.localeCompare(b.key);
     });
   }
@@ -1820,7 +1824,7 @@ function sortRows(rows: SummaryRow[], sort: SummarySort): SummaryRow[] {
   return [...rows].sort((a, b) => compareRows(a, b, key) * dir || a.key.localeCompare(b.key));
 }
 
-function compareRows(a: SummaryRow, b: SummaryRow, key: Exclude<SummarySortKey, 'activity'>): number {
+function compareRows(a: SummaryRow, b: SummaryRow, key: Exclude<SummarySortKey, 'activity' | 'priority'>): number {
   if (key === 'number') return issueNumber(a.key) - issueNumber(b.key);
   if (key === 'assignee') return a.assignee.localeCompare(b.assignee, 'ru');
   if (key === 'summary') return a.summary.localeCompare(b.summary, 'ru');
