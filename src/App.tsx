@@ -37,12 +37,14 @@ import { describeMatrix } from '@shared/matrixShape';
 import { StoryPointPaletteProvider } from './storyPointPalette';
 
 const BoardPage = lazy(() => import('./pages/BoardPage'));
+const MetricsPage = lazy(() => import('./pages/MetricsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 
-type Tab = 'board' | 'settings';
+type Tab = 'board' | 'metrics' | 'settings';
 
 const MENU_ITEMS: Array<{ id: Tab; label: string }> = [
   { id: 'board', label: 'Доски' },
+  { id: 'metrics', label: 'Метрики' },
   { id: 'settings', label: 'Настройки' },
 ];
 
@@ -620,7 +622,9 @@ export default function App() {
               })}
             </div>
           ) : (
-            <span className="font-semibold text-lg tracking-tight text-slate-900">Настройки</span>
+            <span className="font-semibold text-lg tracking-tight text-slate-900">
+              {tab === 'metrics' ? 'Метрики' : 'Настройки'}
+            </span>
           )}
         </div>
         {onBoardPage ? <div id="board-edit-anchor" className="flex items-center justify-center" /> : <div />}
@@ -678,12 +682,24 @@ export default function App() {
 
       <main
         className={`flex min-h-0 flex-1 flex-col ${
-          onBoardPage ? 'overflow-hidden' : 'overflow-auto p-4'
+          onBoardPage || tab === 'metrics' ? 'overflow-hidden' : 'overflow-auto p-4'
         }`}
       >
         <Suspense fallback={<BoardShell />}>
         {!ready ? (
           <BoardShell />
+        ) : tab === 'metrics' ? (
+          <MetricsPage
+            boards={boards.filter((item) => item.enabled)}
+            initialBoardId={shownBoardId ?? activeBoardId}
+            liveMatrix={matrix}
+            refreshingBoardId={refreshingBoardId}
+            onRefresh={async (id) => {
+              const item = boards.find((board) => board.id === id);
+              if (!item) return;
+              await refreshBoards([item], false);
+            }}
+          />
         ) : tab === 'settings' ? (
           <SettingsPage
             connection={connection}
