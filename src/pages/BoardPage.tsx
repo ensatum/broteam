@@ -84,7 +84,6 @@ import {
 const UNASSIGNED_FILTER = '__none__';
 /** Sprint-filter id for tasks that are not in any sprint. Not a Tracker sprint id. */
 const NO_SPRINT = -1;
-const NAME_LOAD_NEUTRAL = '#ffffff';
 const LAYOUT_KEY = 'broteam.boardLayout';
 const RIGHT_TOOL_KEY = 'broteam.rightTool';
 
@@ -1890,59 +1889,6 @@ export default function BoardPage(props: Props) {
     () => collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys),
     [sourceMatrix, doneStatusKeys, finalKeys],
   );
-  const nameMetersRef = useRef<Map<number, LoadMeter>>(new Map());
-  const nameLoadToken = useRef(0);
-  const nameLoadScope = useRef<{ sig: string; matrix: BoardMatrix | null } | null>(null);
-  const [, setNameLoadTick] = useState(0);
-  const sprintSig = sprintSelectionKey(activeSprints, excludedSprints);
-  const nameScopeChanged =
-    nameLoadScope.current != null &&
-    (nameLoadScope.current.sig !== sprintSig || nameLoadScope.current.matrix !== sourceMatrix);
-  if (nameLoadScope.current == null || nameScopeChanged) {
-    nameLoadScope.current = { sig: sprintSig, matrix: sourceMatrix };
-    if (nameScopeChanged) nameMetersRef.current = new Map();
-  }
-  const shownNameMeters = nameMetersRef.current;
-  const hideNameLoad = useCallback(() => {
-    nameLoadToken.current += 1;
-    nameMetersRef.current = new Map();
-    setNameLoadTick((tick) => tick + 1);
-    document.querySelectorAll<HTMLElement>('[data-name-load]').forEach((cell) => {
-      if (cell.dataset.nameTone === 'auto') {
-        cell.style.transition = 'none';
-        cell.style.backgroundColor = NAME_LOAD_NEUTRAL;
-      }
-      const fill = cell.querySelector<HTMLElement>('[data-load-fill]');
-      if (!fill) return;
-      fill.style.transition = 'none';
-      fill.style.width = '0%';
-    });
-  }, []);
-  useEffect(() => {
-    const token = ++nameLoadToken.current;
-    const rows = sourceMatrix?.developers ?? [];
-    const seen = new Set<string>();
-    const accept = (issue: TrackerIssue) =>
-      sprintAllowed(issue, activeSprints, excludedSprints, doneStatusKeys, finalKeys);
-    let index = 0;
-    const acc = new Map(nameMetersRef.current);
-    const pump = () => {
-      if (token !== nameLoadToken.current) return;
-      if (index < rows.length) {
-        const row = rows[index];
-        index += 1;
-        acc.set(row.developer.id, rowLoadMeter(row, seen, accept, doneStatusKeys, finalKeys));
-        nameMetersRef.current = acc;
-        setNameLoadTick((tick) => tick + 1);
-      }
-      if (index < rows.length) requestAnimationFrame(pump);
-    };
-    const frame = requestAnimationFrame(pump);
-    return () => {
-      nameLoadToken.current += 1;
-      cancelAnimationFrame(frame);
-    };
-  }, [sourceMatrix, doneStatusKeys, finalKeys, activeSprints, excludedSprints]);
   const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
   const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
   const headerBoardUrl = headerBoard ? trackerBoardUrl(headerBoard.trackerBoardId) : '';
@@ -2448,7 +2394,6 @@ export default function BoardPage(props: Props) {
 
   function resetTaskFilters() {
     clearFadePreview();
-    if (activeSprints.size || excludedSprints.size) hideNameLoad();
     fadeThen(() => resetTaskFiltersNow());
   }
 
@@ -2742,7 +2687,6 @@ export default function BoardPage(props: Props) {
     setCastOn(false);
     clearStoredFilterChoices(filterOwnerRef.current, filterGroupOpen);
     clearFadePreview();
-    if (activeSprints.size || excludedSprints.size) hideNameLoad();
     fadeThen(() => {
       resetTaskFiltersNow();
       setBoardScope('total');
@@ -3779,7 +3723,6 @@ export default function BoardPage(props: Props) {
                 onClick={() => {
                   if (!leftFiltersOn) return;
                   clearFadePreview();
-                  if (activeSprints.size || excludedSprints.size) hideNameLoad();
                   fadeThen(resetLeftFilters);
                 }}
               >
@@ -3789,8 +3732,6 @@ export default function BoardPage(props: Props) {
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               <PersonFilterBlock
                 title="Спринты"
-                onDropLoad={hideNameLoad}
-                dropLoad="all"
                 open={filterGroupOpen.sprints}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, sprints: !prev.sprints }))}
                 items={[
@@ -3822,8 +3763,6 @@ export default function BoardPage(props: Props) {
               />
               <PersonFilterBlock
                 title="Исполнители"
-                onDropLoad={sprintFilter != null ? hideNameLoad : undefined}
-                dropLoad="select"
                 open={filterGroupOpen.assignees}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, assignees: !prev.assignees }))}
                 items={[
@@ -3863,8 +3802,6 @@ export default function BoardPage(props: Props) {
               />
               <PersonFilterBlock
                 title="Reviewers"
-                onDropLoad={sprintFilter != null ? hideNameLoad : undefined}
-                dropLoad="select"
                 open={filterGroupOpen.reviewers}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, reviewers: !prev.reviewers }))}
                 items={[
@@ -3904,8 +3841,6 @@ export default function BoardPage(props: Props) {
               />
               <PersonFilterBlock
                 title="QA"
-                onDropLoad={sprintFilter != null ? hideNameLoad : undefined}
-                dropLoad="select"
                 open={filterGroupOpen.qa}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, qa: !prev.qa }))}
                 items={[
@@ -3945,8 +3880,6 @@ export default function BoardPage(props: Props) {
               />
               <PersonFilterBlock
                 title="Authors"
-                onDropLoad={sprintFilter != null ? hideNameLoad : undefined}
-                dropLoad="select"
                 open={filterGroupOpen.authors}
                 onToggle={() => setFilterGroupOpen((prev) => ({ ...prev, authors: !prev.authors }))}
                 empty={(sourceMatrix?.grandTotal ?? 0) > 0 ? 'Появится после обновления доски' : undefined}
@@ -4552,22 +4485,29 @@ export default function BoardPage(props: Props) {
               </thead>
               <tbody>
                 {matrix.developers.map((row, rowIndex) => {
-                  const sourceRow = sourceMatrix.developers.find(
-                    (r) => r.developer.id === row.developer.id,
-                  );
                   const away = row.developer.onVacation;
-                  const meterId = sourceRow?.developer.id ?? row.developer.id;
-                  const nameReady = shownNameMeters.has(meterId);
-                  const rowMeter = shownNameMeters.get(meterId) || EMPTY_LOAD_METER;
-                  const manualColor = developerToneHex(row.developer.color);
-                  const nameColor = away
-                    ? '#e5e7eb'
-                    : manualColor ??
-                      (nameReady ? autoRowColor(rowMeter.openTasks, sprintDaysLeft) : NAME_LOAD_NEUTRAL);
                   const rowIssues = columns.flatMap(
                     (column) => row.issuesByColumn[column.statusKey] || [],
                   );
                   const rowPoints = storyPointsTotal(rowIssues);
+                  const finalIssues = columns
+                    .filter((column) => column.duty === 'final')
+                    .flatMap((column) => row.issuesByColumn[column.statusKey] || []);
+                  const finalPoints = storyPointsTotal(finalIssues);
+                  const counted = loadMeter(rowIssues, doneStatusKeys, finalKeys);
+                  const totalPoints = rowPoints?.sum ?? 0;
+                  const donePoints = finalPoints?.sum ?? 0;
+                  const rowMeter: LoadMeter = {
+                    ...counted,
+                    fill: totalPoints > 0 ? donePoints / totalPoints : 0,
+                    hasPoints: rowPoints != null,
+                    donePoints,
+                    totalPoints,
+                  };
+                  const manualColor = developerToneHex(row.developer.color);
+                  const nameColor = away
+                    ? '#e5e7eb'
+                    : manualColor ?? autoRowColor(counted.openTasks, sprintDaysLeft);
                   const rowOpenPoints = storyPointsTotal(
                     rowIssues.filter((issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys)),
                   );
@@ -4584,17 +4524,12 @@ export default function BoardPage(props: Props) {
                         onDragOver={(e) => allowRowDrop(e, row.developer.id)}
                         onDrop={(e) => dropRow(e, row.developer.id)}
                         onMouseEnter={() => setTableHover({ row: row.developer.id, col: 'name' })}
-                        data-name-load={row.developer.id}
-                        data-name-tone={away || manualColor ? 'fixed' : 'auto'}
                         className={`sticky left-0 z-10 relative h-px border-b border-black p-0 ${nameColBorder} ${nameColW} ${shade(row.developer.id, 'name')} ${rowDropMark(row.developer.id)}`}
-                        style={{
-                          backgroundColor: nameColor,
-                          transition:
-                            !away && !manualColor && nameReady ? 'background-color 420ms ease' : 'none',
-                        }}
+                        style={{ backgroundColor: nameColor }}
                       >
+                        <div className="relative h-full w-full">
                         <div
-                          className={`flex h-full w-full flex-col justify-center gap-0.5 px-1.5 ${
+                          className={`absolute inset-0 z-[1] flex flex-col justify-center gap-0.5 px-1.5 ${
                             reorderMode ? '' : 'cursor-pointer'
                           }`}
                           onClick={(event) => {
@@ -4661,12 +4596,10 @@ export default function BoardPage(props: Props) {
                               </button>
                             )}
                           </div>
-                          <InstantTip
-                            text={nameReady ? loadPointsTip(rowMeter) : ''}
-                            className="-my-1 block w-full py-1"
-                          >
-                            <LoadTrack meter={rowMeter} drawn={nameReady} className="h-[3px] w-full" />
+                          <InstantTip text={rowPoints ? loadPointsTip(rowMeter) : ''} className="block w-full">
+                            <LoadTrack meter={rowMeter} className="h-[3px] w-full" />
                           </InstantTip>
+                        </div>
                           <span className="bro-cell-spacer invisible block leading-none" aria-hidden>
                             0
                           </span>
@@ -5846,8 +5779,6 @@ function PersonFilterBlock(props: {
     onClear?: () => void;
     onPin?: () => void;
   }>;
-  onDropLoad?: () => void;
-  dropLoad?: 'all' | 'select';
 }) {
   const open = props.open;
   const selected = props.items.filter((item) => item.active || item.pinned || item.excluded).length;
@@ -5895,9 +5826,6 @@ function PersonFilterBlock(props: {
                 onClick={item.onClick}
                 onClear={item.onClear}
                 onPin={item.onPin}
-                onDropLoad={props.onDropLoad}
-                dropPin={props.dropLoad === 'all'}
-                dropClear={props.dropLoad === 'all'}
               />
             ))}
           </div>
@@ -5948,15 +5876,12 @@ function useDelayedClick(
   onSingle: () => void,
   onDouble: () => void,
   paint?: (mode: 'single' | 'double', el: HTMLElement) => void,
-  before?: (mode: 'single' | 'double') => void,
 ) {
   const singleRef = useRef(onSingle);
   const doubleRef = useRef(onDouble);
-  const beforeRef = useRef(before);
   const timer = useRef<number | null>(null);
   singleRef.current = onSingle;
   doubleRef.current = onDouble;
-  beforeRef.current = before;
   useEffect(
     () => () => {
       if (timer.current != null) window.clearTimeout(timer.current);
@@ -5969,7 +5894,6 @@ function useDelayedClick(
       timer.current = null;
     }
     paint?.(mode, event.currentTarget as HTMLElement);
-    beforeRef.current?.(mode);
     fadeThen(run);
   };
   return {
@@ -5981,7 +5905,6 @@ function useDelayedClick(
       paint?.('single', event.currentTarget as HTMLElement);
       timer.current = window.setTimeout(() => {
         timer.current = null;
-        beforeRef.current?.('single');
         fadeThen(() => singleRef.current());
       }, 400);
     },
@@ -6030,9 +5953,6 @@ function FilterRow(props: {
   onClick: () => void;
   onClear?: () => void;
   onPin?: () => void;
-  onDropLoad?: () => void;
-  dropPin?: boolean;
-  dropClear?: boolean;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const gestures = useDelayedClick(
@@ -6042,9 +5962,6 @@ function FilterRow(props: {
       if (rowRef.current) {
         paintFilterRow(rowRef.current, mode, props.active, Boolean(props.pinned), Boolean(props.excluded));
       }
-    },
-    (mode) => {
-      if (mode === 'double' ? props.dropPin : true) props.onDropLoad?.();
     },
   );
   const labelClass = `${props.danger ? 'text-red-900' : 'text-slate-700'} ${props.bold ? 'font-semibold' : ''}`;
@@ -6078,7 +5995,6 @@ function FilterRow(props: {
           if (rowRef.current) {
             paintFilterRow(rowRef.current, 'double', props.active, Boolean(props.pinned), Boolean(props.excluded));
           }
-          if (props.dropPin) props.onDropLoad?.();
           fadeThen(() => props.onPin?.());
         }}
         onDoubleClick={(event) => event.stopPropagation()}
@@ -6131,7 +6047,6 @@ function FilterRow(props: {
               clearFadePreview();
               rowRef.current.classList.add(props.excluded ? 'is-preview-off' : 'is-preview-exclude');
             }
-            if (props.dropClear) props.onDropLoad?.();
             fadeThen(() => props.onClear?.());
           }}
         >
@@ -6593,29 +6508,6 @@ type BoardLoad = {
   unassignedQa: LoadMeter;
   unassignedAuthor: LoadMeter;
 };
-
-function sprintSelectionKey(include: Set<number>, exclude: Set<number>): string {
-  const list = (ids: Set<number>) => [...ids].sort((a, b) => a - b).join(',');
-  return `${list(include)}#${list(exclude)}`;
-}
-
-function rowLoadMeter(
-  row: BoardMatrix['developers'][number],
-  seen: Set<string>,
-  accept: (issue: TrackerIssue) => boolean,
-  doneStatusKeys: ReadonlySet<string>,
-  finalKeys: ReadonlySet<string> | null,
-): LoadMeter {
-  const issues: TrackerIssue[] = [];
-  for (const list of Object.values(row.issuesByColumn || {})) {
-    for (const issue of list || []) {
-      if (!issue || seen.has(issue.key) || !accept(issue)) continue;
-      seen.add(issue.key);
-      issues.push(issue);
-    }
-  }
-  return loadMeter(issues, doneStatusKeys, finalKeys);
-}
 
 function selectedSprintEnd(
   sprints: Array<{ id: number; endDate?: string | null }>,
