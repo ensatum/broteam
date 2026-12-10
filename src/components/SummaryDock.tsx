@@ -19,6 +19,7 @@ import {
 } from '@shared/summary';
 import { resolvePersonDisplayName } from '@shared/personDisplay';
 import { summarySearchParts, textHit } from '@shared/issueSearch';
+import { BoardFilterBadge, FILTER_BADGE_GRAY, StatusFilterBadge } from './FilterBadges';
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -2230,8 +2231,6 @@ function SummaryHours(props: {
   );
 }
 
-const SUMMARY_BADGE_GRAY = '#64748b';
-
 function summaryToggleClass(on: boolean, disabled: boolean, tone: 'default' | 'primary' = 'default'): string {
   const base = 'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium shadow-sm';
   if (disabled) return `${base} cursor-default border-slate-200 bg-slate-100 text-slate-300 shadow-none`;
@@ -2256,7 +2255,7 @@ function summaryBoardBadges(
     .map((board) => ({
       id: board.id,
       label: (board.alias || '').trim() || board.name,
-      color: (board.color || '').trim() || SUMMARY_BADGE_GRAY,
+      color: (board.color || '').trim() || FILTER_BADGE_GRAY,
       count: counts.get(board.id) || 0,
     }));
 }
@@ -2290,7 +2289,7 @@ function summaryStatusBadges(
     badges.push({
       key: column.statusKey,
       label: (column.alias || '').trim() || column.statusDisplay || column.columnName || column.statusKey,
-      color: (column.color || '').trim() || SUMMARY_BADGE_GRAY,
+      color: (column.color || '').trim() || FILTER_BADGE_GRAY,
       count,
     });
   }
@@ -2309,50 +2308,6 @@ function rowStatusKey(row: SummaryRow, columns: BoardColumnConfig[]): string {
       sourceStatusesOf(column).some((status) => status.display === row.currentStatus),
   );
   return match?.statusKey || '';
-}
-
-function BoardFilterBadge(props: {
-  label: string;
-  count: number;
-  color: string;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`inline-flex h-5 max-w-full items-center rounded-none border border-l-[3px] bg-white px-1.5 text-[10px] font-medium leading-none ${
-        props.selected ? 'border-slate-600 text-black' : 'border-slate-300 text-slate-400'
-      }`}
-      style={{ borderLeftColor: props.color }}
-      onClick={props.onToggle}
-    >
-      <span className="truncate">{props.label}</span>
-      <span className="ml-1 shrink-0 tabular-nums">{props.count}</span>
-    </button>
-  );
-}
-
-function StatusFilterBadge(props: {
-  label: string;
-  count: number;
-  color: string;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`inline-flex h-5 max-w-full items-center gap-1 rounded border bg-white px-1.5 text-[10px] font-medium leading-none ${
-        props.selected ? 'border-slate-600 text-black' : 'border-slate-300 text-slate-400'
-      }`}
-      onClick={props.onToggle}
-    >
-      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: props.color }} />
-      <span className="truncate">{props.label}</span>
-      <span className="shrink-0 tabular-nums">{props.count}</span>
-    </button>
-  );
 }
 
 function personHit(person: Developer, value: string | null | undefined): boolean {

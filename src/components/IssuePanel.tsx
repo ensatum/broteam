@@ -35,6 +35,7 @@ import { StatusFlowButton } from './StatusFlowButton';
 import { LoadBar } from './LoadBar';
 import { EllipsisTitle, InstantTip } from './InstantTip';
 import { EpicFilter, EpicMark, epicOptions } from './EpicFilter';
+import { BoardFilterBadge, FILTER_BADGE_GRAY, StatusFilterBadge } from './FilterBadges';
 import { MarkdownSurface, type MarkdownHandle } from './MarkdownSurface';
 import { QuickComment } from './QuickComment';
 import { sortIssues, type ListSort } from './ListSort';
@@ -98,6 +99,29 @@ type Props = {
   onEnableShowDone?: () => void;
   onResetFilters?: () => void;
 };
+
+type ListRole = 'assignee' | 'reviewer' | 'qa' | 'author';
+
+const LIST_ROLES: Array<{ id: ListRole; label: string }> = [
+  { id: 'assignee', label: 'Исполнитель' },
+  { id: 'reviewer', label: 'Ревьюер' },
+  { id: 'qa', label: 'Тестировщик' },
+  { id: 'author', label: 'Автор' },
+];
+
+const UNASSIGNED_ROLE = '__none__';
+
+function roleDisplay(issue: TrackerIssue, role: ListRole): string {
+  const raw =
+    role === 'assignee'
+      ? issue.assigneeDisplay
+      : role === 'reviewer'
+        ? issue.reviewerDisplay
+        : role === 'qa'
+          ? issue.qaDisplay
+          : issue.authorDisplay;
+  return (raw || '').trim();
+}
 
 function RoleName(props: {
   role: IssueRole;
@@ -218,6 +242,8 @@ export default function IssuePanel(props: Props) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [epicKey, setEpicKey] = useState<string | null>(null);
+  const [roleFilter, setRoleFilter] = useState<ListRole | null>(null);
+  const [personFilter, setPersonFilter] = useState<string | null>(null);
 
   useEffect(() => {
     setMenuKey(null);
@@ -226,11 +252,15 @@ export default function IssuePanel(props: Props) {
     setLinkDraft([]);
     setSearch('');
     setEpicKey(null);
+    setRoleFilter(null);
+    setPersonFilter(null);
   }, [selection?.developerId, selection?.statusKey]);
 
   useEffect(() => {
     setSearch('');
     setEpicKey(null);
+    setRoleFilter(null);
+    setPersonFilter(null);
   }, [props.filterEpoch]);
 
   useEffect(() => {
@@ -316,19 +346,44 @@ export default function IssuePanel(props: Props) {
     const matched = epicKey ? listedIssues.filter((issue) => issue.epicKey === epicKey) : listedIssues;
     return sortIssues(matched, props.listSort, (issue) => issue.createdAt);
   }, [listedIssues, epicKey, props.listSort]);
+  const personBadges = useMemo(() => {
+    if (!roleFilter) return [];
+    const counts = new Map<string, number>();
+    let unassigned = 0;
+    for (const issue of filteredIssues) {
+      const name = roleDisplay(issue, roleFilter);
+      if (!name) unassigned += 1;
+      else counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    const badges = [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], 'ru'))
+      .map(([label, count]) => ({ key: label, label, count }));
+    if (unassigned > 0) badges.push({ key: UNASSIGNED_ROLE, label: 'Не назначено', count: unassigned });
+    return badges;
+  }, [filteredIssues, roleFilter]);
+  useEffect(() => {
+    if (personFilter && !personBadges.some((badge) => badge.key === personFilter)) setPersonFilter(null);
+  }, [personBadges, personFilter]);
+  const shownIssues = useMemo(() => {
+    if (!roleFilter || !personFilter) return filteredIssues;
+    return filteredIssues.filter((issue) => {
+      const name = roleDisplay(issue, roleFilter);
+      return personFilter === UNASSIGNED_ROLE ? !name : name === personFilter;
+    });
+  }, [filteredIssues, roleFilter, personFilter]);
   const [paintCount, setPaintCount] = useState(40);
-  const paintKey = `${selection?.developerId ?? ''}|${selection?.statusKey ?? ''}|${filteredIssues.length}|${search}|${epicKey ?? ''}|${props.listSort ?? ''}`;
+  const paintKey = `${selection?.developerId ?? ''}|${selection?.statusKey ?? ''}|${shownIssues.length}|${search}|${epicKey ?? ''}|${roleFilter ?? ''}|${personFilter ?? ''}|${props.listSort ?? ''}`;
   useEffect(() => {
     setPaintCount(40);
   }, [paintKey]);
   useEffect(() => {
-    if (paintCount >= filteredIssues.length) return;
+    if (paintCount >= shownIssues.length) return;
     const id = window.setTimeout(() => {
-      setPaintCount((count) => Math.min(filteredIssues.length, count + 60));
+      setPaintCount((count) => Math.min(shownIssues.length, count + 60));
     }, 0);
     return () => window.clearTimeout(id);
-  }, [paintCount, paintKey, filteredIssues.length]);
-  const paintedIssues = filteredIssues.slice(0, paintCount);
+  }, [paintCount, paintKey, shownIssues.length]);
+  const paintedIssues = shownIssues.slice(0, paintCount);
 
   const frameClass = props.embedded
     ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-white'
@@ -462,9 +517,9 @@ export default function IssuePanel(props: Props) {
                       selection.statusKey}
               {' · '}
             </span>
-            <span className="text-[11px] font-semibold text-slate-900">{filteredIssues.length}</span>
+            <span className="text-[11px] font-semibold text-slate-900">{shownIssues.length}</span>
           </div>
-          <CopyIssueKeysButton issues={filteredIssues} />
+          <CopyIssueKeysButton issues={shownIssues} />
         </div>
         <div className="flex h-6 min-w-0 max-w-[10rem] items-center">
           <EpicFilter options={epicChoices} selected={epicKey} onSelect={setEpicKey} />
@@ -477,6 +532,38 @@ export default function IssuePanel(props: Props) {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      {filteredIssues.length > 0 && (
+        <div className="flex shrink-0 flex-col gap-1 border-b border-slate-200 px-2 py-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {LIST_ROLES.map((role) => (
+              <BoardFilterBadge
+                key={role.id}
+                label={role.label}
+                color={FILTER_BADGE_GRAY}
+                selected={roleFilter === role.id}
+                onToggle={() => {
+                  setRoleFilter((current) => (current === role.id ? null : role.id));
+                  setPersonFilter(null);
+                }}
+              />
+            ))}
+          </div>
+          {roleFilter && personBadges.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {personBadges.map((badge) => (
+                <StatusFilterBadge
+                  key={badge.key}
+                  label={badge.label}
+                  count={badge.count}
+                  color={FILTER_BADGE_GRAY}
+                  selected={personFilter === badge.key}
+                  onToggle={() => setPersonFilter((current) => (current === badge.key ? null : badge.key))}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div
         className={
           listNotice
@@ -508,6 +595,8 @@ export default function IssuePanel(props: Props) {
               onClick={() => {
                 setSearch('');
                 setEpicKey(null);
+                setRoleFilter(null);
+                setPersonFilter(null);
                 props.onResetFilters?.();
               }}
             >
