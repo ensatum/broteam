@@ -1889,6 +1889,17 @@ export default function BoardPage(props: Props) {
     () => collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys, enabledStatusKeys),
     [sourceMatrix, doneStatusKeys, finalKeys, enabledStatusKeys],
   );
+  const nameRoleLoad = useMemo(
+    () =>
+      collectNameRoleLoad(
+        reflowed?.matrix ?? null,
+        activeSprints,
+        excludedSprints,
+        doneStatusKeys,
+        finalKeys,
+      ),
+    [reflowed, activeSprints, excludedSprints, doneStatusKeys, finalKeys],
+  );
   const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
   const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
   const headerBoardUrl = headerBoard ? trackerBoardUrl(headerBoard.trackerBoardId) : '';
@@ -4490,24 +4501,11 @@ export default function BoardPage(props: Props) {
                     (column) => row.issuesByColumn[column.statusKey] || [],
                   );
                   const rowPoints = storyPointsTotal(rowIssues);
-                  const finalIssues = columns
-                    .filter((column) => column.duty === 'final')
-                    .flatMap((column) => row.issuesByColumn[column.statusKey] || []);
-                  const finalPoints = storyPointsTotal(finalIssues);
-                  const counted = loadMeter(rowIssues, doneStatusKeys, finalKeys);
-                  const totalPoints = rowPoints?.sum ?? 0;
-                  const donePoints = finalPoints?.sum ?? 0;
-                  const rowMeter: LoadMeter = {
-                    ...counted,
-                    fill: totalPoints > 0 ? donePoints / totalPoints : 0,
-                    hasPoints: rowPoints != null,
-                    donePoints,
-                    totalPoints,
-                  };
+                  const rowMeter = nameRoleLoad.get(row.developer.id) || EMPTY_LOAD_METER;
                   const manualColor = developerToneHex(row.developer.color);
                   const nameColor = away
                     ? '#e5e7eb'
-                    : manualColor ?? autoRowColor(counted.openTasks, sprintDaysLeft);
+                    : manualColor ?? autoRowColor(rowMeter.openTasks, sprintDaysLeft);
                   const rowOpenPoints = storyPointsTotal(
                     rowIssues.filter((issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys)),
                   );
@@ -4596,7 +4594,7 @@ export default function BoardPage(props: Props) {
                               </button>
                             )}
                           </div>
-                          <InstantTip text={rowPoints ? loadPointsTip(rowMeter) : ''} className="block w-full">
+                          <InstantTip text={rowMeter.hasPoints ? loadPointsTip(rowMeter) : ''} className="block w-full">
                             <LoadTrack meter={rowMeter} className="h-[3px] w-full" />
                           </InstantTip>
                         </div>
@@ -6567,6 +6565,83 @@ function selectedSprintEnd(
     return picked.includes(sprint.id);
   });
   return latestSprintEnd(pool);
+}
+
+function personInTask(person: Developer, issue: TrackerIssue): boolean {
+  if (sameAssignee(person, issue)) return true;
+  const name = person.displayName.trim();
+  if (!name) return false;
+  return (issue.reviewerDisplay || '').trim() === name || (issue.qaDisplay || '').trim() === name;
+}
+
+function pointsMeter(
+  issues: TrackerIssue[],
+  finalKeysSeen: ReadonlySet<string>,
+  doneStatusKeys: ReadonlySet<string>,
+  finalKeys: ReadonlySet<string> | null,
+): LoadMeter {
+  const finalIssues = issues.filter((issue) => finalKeysSeen.has(issue.key));
+  const total = storyPointsTotal(issues);
+  const done = storyPointsTotal(finalIssues);
+  const counted = loadMeter(issues, doneStatusKeys, finalKeys);
+  const totalPoints = total?.sum ?? 0;
+  const donePoints = done?.sum ?? 0;
+  return {
+    ...counted,
+    fill: totalPoints > 0 ? donePoints / totalPoints : 0,
+    hasPoints: total != null,
+    donePoints,
+    totalPoints,
+  };
+}
+
+function collectNameRoleLoad(
+  matrix: BoardMatrix | null,
+  include: Set<number>,
+  exclude: Set<number>,
+  doneStatusKeys: ReadonlySet<string>,
+  finalKeys: ReadonlySet<string> | null,
+): Map<number, LoadMeter> {
+  const result = new Map<number, LoadMeter>();
+  if (!matrix) return result;
+  const finalColumns = new Set(
+    matrix.columns.filter((column) => column.duty === 'final').map((column) => column.statusKey),
+  );
+  const people = matrix.developers.map((row) => row.developer).filter((person) => person.id > 0);
+  const buckets = new Map<number, { issues: TrackerIssue[]; final: Set<string> }>();
+  const seen = new Map<number, Set<string>>();
+  const take = (id: number, issue: TrackerIssue, statusKey: string) => {
+    let keys = seen.get(id);
+    let bucket = buckets.get(id);
+    if (!keys || !bucket) {
+      keys = new Set();
+      bucket = { issues: [], final: new Set() };
+      seen.set(id, keys);
+      buckets.set(id, bucket);
+    }
+    if (!keys.has(issue.key)) {
+      keys.add(issue.key);
+      bucket.issues.push(issue);
+    }
+    if (finalColumns.has(statusKey)) bucket.final.add(issue.key);
+  };
+  for (const row of matrix.developers) {
+    const own = row.developer.id < 0;
+    for (const [statusKey, issues] of Object.entries(row.issuesByColumn || {})) {
+      for (const issue of issues || []) {
+        if (!issue || !sprintAllowed(issue, include, exclude, doneStatusKeys, finalKeys)) continue;
+        if (own) take(row.developer.id, issue, statusKey);
+        for (const person of people) {
+          if (!personInTask(person, issue)) continue;
+          take(person.id, issue, statusKey);
+        }
+      }
+    }
+  }
+  for (const [id, bucket] of buckets) {
+    result.set(id, pointsMeter(bucket.issues, bucket.final, doneStatusKeys, finalKeys));
+  }
+  return result;
 }
 
 function collectBoardLoad(
