@@ -1,6 +1,6 @@
 import { loadBarColor, type LoadMeter } from '@shared/loadMeter';
 
-export function LoadTrack(props: { meter: LoadMeter; className?: string; drawn?: boolean }) {
+export function LoadTrack(props: { meter: LoadMeter; className?: string; drawn?: boolean; bare?: boolean }) {
   const shown = props.drawn !== false;
   const width =
     shown && props.meter.hasPoints
@@ -8,7 +8,7 @@ export function LoadTrack(props: { meter: LoadMeter; className?: string; drawn?:
       : '0%';
   return (
     <span
-      className={`block bg-white shadow-[0_0_0_1px_rgba(15,23,42,0.16)] ${props.className || ''}`}
+      className={`block bg-white ${props.bare ? '' : 'shadow-[0_0_0_1px_rgba(15,23,42,0.16)]'} ${props.className || ''}`}
       aria-hidden
     >
       <span className="block h-full overflow-hidden">

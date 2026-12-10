@@ -4525,11 +4525,11 @@ export default function BoardPage(props: Props) {
                         className={`sticky left-0 z-10 relative h-px border-b border-black p-0 ${nameColBorder} ${nameColW} ${shade(row.developer.id, 'name')} ${rowDropMark(row.developer.id)}`}
                         style={{ backgroundColor: nameColor }}
                       >
-                        <div className="relative h-full w-full">
+                        <div className="relative h-full w-full overflow-hidden">
                         <div
-                          className={`absolute inset-0 z-[1] flex flex-col justify-center gap-0.5 px-1.5 ${
-                            reorderMode ? '' : 'cursor-pointer'
-                          }`}
+                          className={`absolute inset-0 z-[1] flex flex-col justify-center px-1.5 ${
+                            compact ? 'gap-px' : 'gap-0.5'
+                          } ${reorderMode ? '' : 'cursor-pointer'}`}
                           onClick={(event) => {
                             if (reorderMode) return;
                             if ((event.target as HTMLElement).closest('[data-row-hide]')) return;
@@ -4595,7 +4595,11 @@ export default function BoardPage(props: Props) {
                             )}
                           </div>
                           <InstantTip text={rowMeter.hasPoints ? loadPointsTip(rowMeter) : ''} className="block w-full">
-                            <LoadTrack meter={rowMeter} className="h-[3px] w-full" />
+                            <LoadTrack
+                              meter={rowMeter}
+                              bare={compact}
+                              className={compact ? 'h-[2px] w-full' : 'h-[3px] w-full'}
+                            />
                           </InstantTip>
                         </div>
                           <span className="bro-cell-spacer invisible block leading-none" aria-hidden>
