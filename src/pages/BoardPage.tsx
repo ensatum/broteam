@@ -1886,8 +1886,8 @@ export default function BoardPage(props: Props) {
     localTodayIso(props.snapshotDate),
   );
   const boardLoad = useMemo(
-    () => collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys),
-    [sourceMatrix, doneStatusKeys, finalKeys],
+    () => collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys, enabledStatusKeys),
+    [sourceMatrix, doneStatusKeys, finalKeys, enabledStatusKeys],
   );
   const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
   const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
@@ -3775,9 +3775,9 @@ export default function BoardPage(props: Props) {
                       pinned: pinnedAssignees.has(name),
                       excluded: excludedAssignees.has(name),
                       bold: props.participants.some(
-                        (person) => person.role === 'developer' && person.displayName.trim() === name.trim(),
+                        (person) =>                         person.role === 'developer' && person.displayName.trim() === name.trim(),
                       ),
-                      meter: boardLoad.byAssignee.get(name.trim()) || EMPTY_LOAD_METER,
+                      meter: boardLoad.byAssigneeCount.get(name.trim()) || EMPTY_LOAD_METER,
                       onClick: () => selectLeft('assignee', name),
                       onClear: () => excludeLeft('assignee', name),
                       onPin: () => pinLeft('assignee', name),
@@ -3816,7 +3816,7 @@ export default function BoardPage(props: Props) {
                       bold: props.participants.some(
                         (person) => person.role === 'developer' && person.displayName.trim() === r.name.trim(),
                       ),
-                      meter: boardLoad.byAssignee.get(r.name.trim()) || EMPTY_LOAD_METER,
+                      meter: boardLoad.byReviewer.get(r.name.trim()) || EMPTY_LOAD_METER,
                       onClick: () => selectLeft('reviewer', r.name),
                       onClear: () => excludeLeft('reviewer', r.name),
                       onPin: () => pinLeft('reviewer', r.name),
@@ -3855,7 +3855,7 @@ export default function BoardPage(props: Props) {
                       bold: props.participants.some(
                         (person) => person.role === 'qa' && person.displayName.trim() === q.name.trim(),
                       ),
-                      meter: boardLoad.byAssignee.get(q.name.trim()) || EMPTY_LOAD_METER,
+                      meter: boardLoad.byQa.get(q.name.trim()) || EMPTY_LOAD_METER,
                       onClick: () => selectLeft('qa', q.name),
                       onClear: () => excludeLeft('qa', q.name),
                       onPin: () => pinLeft('qa', q.name),
@@ -6501,13 +6501,58 @@ function orderPersonFilters<T extends { label: string; count: { open: number; do
 }
 
 type BoardLoad = {
-  byRowId: Map<number, LoadMeter>;
   byAssignee: Map<string, LoadMeter>;
+  byAssigneeCount: Map<string, LoadMeter>;
+  byReviewer: Map<string, LoadMeter>;
+  byQa: Map<string, LoadMeter>;
   unassignedAssignee: LoadMeter;
   unassignedReviewer: LoadMeter;
   unassignedQa: LoadMeter;
   unassignedAuthor: LoadMeter;
 };
+
+type RoleTally = { open: number; done: number; points: number; pointed: number };
+
+function emptyRoleTally(): RoleTally {
+  return { open: 0, done: 0, points: 0, pointed: 0 };
+}
+
+function noteRoleTask(
+  tally: RoleTally,
+  issue: TrackerIssue,
+  statusKey: string,
+  doneStatusKeys: ReadonlySet<string>,
+  finalKeys: ReadonlySet<string> | null,
+  enabledStatusKeys: ReadonlySet<string>,
+) {
+  if (issueIsBoardDone(issue, doneStatusKeys, finalKeys)) tally.done += 1;
+  else if (enabledStatusKeys.has(statusKey)) tally.open += 1;
+  else return;
+  const points = issue.storyPoints;
+  if (points == null || !Number.isFinite(points)) return;
+  tally.points += points;
+  tally.pointed += 1;
+}
+
+function tallyMeter(tally: RoleTally): LoadMeter {
+  const total = tally.open + tally.done;
+  return {
+    fill: total > 0 ? tally.done / total : 0,
+    hasPoints: total > 0,
+    meanRemaining: tally.pointed > 0 ? tally.points / tally.pointed : 0,
+    openTasks: tally.open,
+    donePoints: 0,
+    totalPoints: 0,
+  };
+}
+
+function roleTally(map: Map<string, RoleTally>, name: string): RoleTally {
+  const found = map.get(name);
+  if (found) return found;
+  const tally = emptyRoleTally();
+  map.set(name, tally);
+  return tally;
+}
 
 function selectedSprintEnd(
   sprints: Array<{ id: number; endDate?: string | null }>,
@@ -6528,43 +6573,58 @@ function collectBoardLoad(
   matrix: BoardMatrix | null,
   doneStatusKeys: ReadonlySet<string>,
   finalKeys: ReadonlySet<string> | null,
+  enabledStatusKeys: ReadonlySet<string>,
 ): BoardLoad {
-  const byRowId = new Map<number, LoadMeter>();
   const assigneeIssues = new Map<string, TrackerIssue[]>();
-  const unassignedAssignee: TrackerIssue[] = [];
-  const unassignedReviewer: TrackerIssue[] = [];
-  const unassignedQa: TrackerIssue[] = [];
+  const assigneeTallies = new Map<string, RoleTally>();
+  const reviewerTallies = new Map<string, RoleTally>();
+  const qaTallies = new Map<string, RoleTally>();
+  const unassignedAssignee = emptyRoleTally();
+  const unassignedReviewer = emptyRoleTally();
+  const unassignedQa = emptyRoleTally();
   const unassignedAuthor: TrackerIssue[] = [];
   const seen = new Set<string>();
+  const note = (tally: RoleTally, issue: TrackerIssue, statusKey: string) =>
+    noteRoleTask(tally, issue, statusKey, doneStatusKeys, finalKeys, enabledStatusKeys);
   for (const row of matrix?.developers || []) {
-    const rowIssues: TrackerIssue[] = [];
-    for (const issues of Object.values(row.issuesByColumn || {})) {
+    for (const [statusKey, issues] of Object.entries(row.issuesByColumn || {})) {
       for (const issue of issues || []) {
         if (!issue || seen.has(issue.key)) continue;
         seen.add(issue.key);
-        rowIssues.push(issue);
         const assignee = (issue.assigneeDisplay || '').trim();
-        if (!assignee) unassignedAssignee.push(issue);
+        if (!assignee) note(unassignedAssignee, issue, statusKey);
         else {
           const list = assigneeIssues.get(assignee) || [];
           list.push(issue);
           assigneeIssues.set(assignee, list);
+          note(roleTally(assigneeTallies, assignee), issue, statusKey);
         }
-        if (!(issue.reviewerDisplay || '').trim()) unassignedReviewer.push(issue);
-        if (!(issue.qaDisplay || '').trim()) unassignedQa.push(issue);
+        const reviewer = (issue.reviewerDisplay || '').trim();
+        if (!reviewer) note(unassignedReviewer, issue, statusKey);
+        else note(roleTally(reviewerTallies, reviewer), issue, statusKey);
+        const qa = (issue.qaDisplay || '').trim();
+        if (!qa) note(unassignedQa, issue, statusKey);
+        else note(roleTally(qaTallies, qa), issue, statusKey);
         if (!(issue.authorDisplay || '').trim()) unassignedAuthor.push(issue);
       }
     }
-    byRowId.set(row.developer.id, loadMeter(rowIssues, doneStatusKeys, finalKeys));
   }
   const byAssignee = new Map<string, LoadMeter>();
   for (const [name, issues] of assigneeIssues) byAssignee.set(name, loadMeter(issues, doneStatusKeys, finalKeys));
+  const byAssigneeCount = new Map<string, LoadMeter>();
+  for (const [name, tally] of assigneeTallies) byAssigneeCount.set(name, tallyMeter(tally));
+  const byReviewer = new Map<string, LoadMeter>();
+  for (const [name, tally] of reviewerTallies) byReviewer.set(name, tallyMeter(tally));
+  const byQa = new Map<string, LoadMeter>();
+  for (const [name, tally] of qaTallies) byQa.set(name, tallyMeter(tally));
   return {
-    byRowId,
     byAssignee,
-    unassignedAssignee: loadMeter(unassignedAssignee, doneStatusKeys, finalKeys),
-    unassignedReviewer: loadMeter(unassignedReviewer, doneStatusKeys, finalKeys),
-    unassignedQa: loadMeter(unassignedQa, doneStatusKeys, finalKeys),
+    byAssigneeCount,
+    byReviewer,
+    byQa,
+    unassignedAssignee: tallyMeter(unassignedAssignee),
+    unassignedReviewer: tallyMeter(unassignedReviewer),
+    unassignedQa: tallyMeter(unassignedQa),
     unassignedAuthor: loadMeter(unassignedAuthor, doneStatusKeys, finalKeys),
   };
 }
