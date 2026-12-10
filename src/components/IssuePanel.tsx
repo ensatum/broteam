@@ -447,21 +447,24 @@ export default function IssuePanel(props: Props) {
             <line x1="6" y1="6" x2="18" y2="18" />
           </svg>
         </button>
-        <div className="min-w-0 flex-1 truncate">
-          <span className="font-semibold text-sm text-slate-900">{selection.developerName}</span>
-          <span className="text-[11px] text-slate-500">
-            {' · '}
-            {selection.statusKey == null
-              ? 'TOTAL'
-              : selection.statusKey === PENDING_COLUMN
-                ? 'FLOW'
-                : selection.statusKey.startsWith('group:')
-                  ? props.groupName || selection.statusKey
-                  : columns.find((c) => c.statusKey === selection.statusKey)?.alias ||
-                    selection.statusKey}
-            {' · '}
-          </span>
-          <span className="text-[11px] font-semibold text-slate-900">{filteredIssues.length}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <div className="min-w-0 truncate">
+            <span className="font-semibold text-sm text-slate-900">{selection.developerName}</span>
+            <span className="text-[11px] text-slate-500">
+              {' · '}
+              {selection.statusKey == null
+                ? 'TOTAL'
+                : selection.statusKey === PENDING_COLUMN
+                  ? 'FLOW'
+                  : selection.statusKey.startsWith('group:')
+                    ? props.groupName || selection.statusKey
+                    : columns.find((c) => c.statusKey === selection.statusKey)?.alias ||
+                      selection.statusKey}
+              {' · '}
+            </span>
+            <span className="text-[11px] font-semibold text-slate-900">{filteredIssues.length}</span>
+          </div>
+          <CopyIssueKeysButton issues={filteredIssues} />
         </div>
         <div className="flex h-6 min-w-0 max-w-[10rem] items-center">
           <EpicFilter options={epicChoices} selected={epicKey} onSelect={setEpicKey} />
@@ -934,15 +937,54 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-export function CopyIssueButton(props: { issueKey: string; url: string; summary: string }) {
+function useCopiedFlash(ms = 900): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
   useEffect(
     () => () => {
-      if (timer.current) window.clearTimeout(timer.current);
+      if (timer.current != null) window.clearTimeout(timer.current);
     },
     [],
   );
+  function flash() {
+    setCopied(true);
+    if (timer.current != null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), ms);
+  }
+  return [copied, flash];
+}
+
+function CopyIssueKeysButton(props: { issues: readonly { key: string }[] }) {
+  const [copied, flash] = useCopiedFlash(1000);
+  const empty = props.issues.length === 0;
+  return (
+    <InstantTip text="Скопировать номера задач" className="inline-flex shrink-0">
+      <button
+        type="button"
+        disabled={empty}
+        className={`inline-flex h-6 w-6 items-center justify-center rounded ${
+          copied
+            ? 'text-emerald-600'
+            : empty
+              ? 'cursor-default text-slate-300'
+              : 'text-slate-500 hover:bg-slate-200 hover:text-slate-700'
+        }`}
+        onClick={() => {
+          if (empty) return;
+          void navigator.clipboard.writeText(props.issues.map((issue) => issue.key).join(' ')).then(
+            () => flash(),
+            () => undefined,
+          );
+        }}
+      >
+        {copied ? <CheckSquareIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
+      </button>
+    </InstantTip>
+  );
+}
+
+export function CopyIssueButton(props: { issueKey: string; url: string; summary: string }) {
+  const [copied, flash] = useCopiedFlash();
   return (
     <button
       type="button"
@@ -953,10 +995,7 @@ export function CopyIssueButton(props: { issueKey: string; url: string; summary:
       onClick={(event) => {
         event.stopPropagation();
         void copyIssueLink(props.issueKey, props.url, props.summary).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timer.current) window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setCopied(false), 900);
+          if (ok) flash();
         });
       }}
     >
