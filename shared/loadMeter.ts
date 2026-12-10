@@ -6,6 +6,8 @@ export type LoadMeter = {
   hasPoints: boolean;
   meanRemaining: number;
   openTasks: number;
+  donePoints: number;
+  totalPoints: number;
 };
 
 export const EMPTY_LOAD_METER: LoadMeter = {
@@ -13,6 +15,8 @@ export const EMPTY_LOAD_METER: LoadMeter = {
   hasPoints: false,
   meanRemaining: 0,
   openTasks: 0,
+  donePoints: 0,
+  totalPoints: 0,
 };
 
 export function loadMeter(
@@ -47,7 +51,18 @@ export function loadMeter(
     hasPoints: anyPoints,
     meanRemaining: remainingCounted > 0 ? remainingPoints / remainingCounted : 0,
     openTasks,
+    donePoints: finalPoints,
+    totalPoints,
   };
+}
+
+export function loadPointsTip(meter: LoadMeter): string {
+  return `${formatPoints(meter.donePoints)}/${formatPoints(meter.totalPoints)}`;
+}
+
+function formatPoints(value: number): string {
+  if (Number.isInteger(value)) return String(value);
+  return String(Math.round(value * 10) / 10);
 }
 
 export function loadBarColor(meanRemaining: number): string {

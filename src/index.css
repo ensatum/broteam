@@ -130,11 +130,11 @@ button:disabled.bro-save-busy {
   transition: none;
 }
 .bro-fade-host.bro-out {
-  opacity: 0;
+  opacity: 0.45;
   transition: opacity 200ms linear;
 }
 .bro-fade-host.bro-hold {
-  opacity: 0;
+  opacity: 0.45;
   transition: none;
 }
 .bro-fade-host.bro-in {

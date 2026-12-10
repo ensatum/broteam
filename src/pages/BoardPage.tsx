@@ -18,6 +18,7 @@ import {
   daysUntil,
   latestSprintEnd,
   loadMeter,
+  loadPointsTip,
   localTodayIso,
   type LoadMeter,
 } from '@shared/loadMeter';
@@ -1880,10 +1881,20 @@ export default function BoardPage(props: Props) {
   const sprintTitle = sprintHeader.title;
   const sprintPeriod = sprintHeader.period;
   const sprintOutdated = sprintHeader.stale;
-  const sprintDaysLeft = daysUntil(latestSprintEnd(sprintCounts), localTodayIso(props.snapshotDate));
+  const sprintDaysLeft = daysUntil(
+    selectedSprintEnd(sprintCounts, activeSprints, excludedSprints),
+    localTodayIso(props.snapshotDate),
+  );
   const boardLoad = useMemo(
     () => collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys),
     [sourceMatrix, doneStatusKeys, finalKeys],
+  );
+  const tableLoad = useMemo(
+    () =>
+      collectBoardLoad(sourceMatrix, doneStatusKeys, finalKeys, (issue) =>
+        sprintAllowed(issue, activeSprints, excludedSprints, doneStatusKeys, finalKeys),
+      ),
+    [sourceMatrix, doneStatusKeys, finalKeys, activeSprints, excludedSprints],
   );
   const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
   const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
@@ -4486,8 +4497,8 @@ export default function BoardPage(props: Props) {
                   );
                   const away = row.developer.onVacation;
                   const rowMeter =
-                    (sourceRow && boardLoad.byRowId.get(sourceRow.developer.id)) ||
-                    boardLoad.byRowId.get(row.developer.id) ||
+                    (sourceRow && tableLoad.byRowId.get(sourceRow.developer.id)) ||
+                    tableLoad.byRowId.get(row.developer.id) ||
                     EMPTY_LOAD_METER;
                   const manualColor = developerToneHex(row.developer.color);
                   const nameColor = away
@@ -4516,26 +4527,26 @@ export default function BoardPage(props: Props) {
                         className={`sticky left-0 z-10 relative h-px border-b border-black p-0 ${nameColBorder} ${nameColW} ${shade(row.developer.id, 'name')} ${rowDropMark(row.developer.id)}`}
                         style={{ backgroundColor: nameColor }}
                       >
-                        <div className="relative h-full w-full">
-                          <div
-                            className={`absolute inset-0 z-[1] flex items-center gap-1 px-1.5 pb-1.5 ${
-                              reorderMode ? '' : 'cursor-pointer'
-                            }`}
-                            onClick={(event) => {
-                              if (reorderMode) return;
-                              if ((event.target as HTMLElement).closest('[data-row-hide]')) return;
-                              choose(
-                                {
-                                  kind: 'issues',
-                                  developerId: row.developer.id,
-                                  developerName: row.developer.displayName,
-                                  statusKey: null,
-                                  issues: rowIssues,
-                                },
-                                'clear',
-                              );
-                            }}
-                          >
+                        <div
+                          className={`flex h-full w-full flex-col justify-center gap-0.5 px-1.5 ${
+                            reorderMode ? '' : 'cursor-pointer'
+                          }`}
+                          onClick={(event) => {
+                            if (reorderMode) return;
+                            if ((event.target as HTMLElement).closest('[data-row-hide]')) return;
+                            choose(
+                              {
+                                kind: 'issues',
+                                developerId: row.developer.id,
+                                developerName: row.developer.displayName,
+                                statusKey: null,
+                                issues: rowIssues,
+                              },
+                              'clear',
+                            );
+                          }}
+                        >
+                          <div className="flex min-w-0 items-center gap-1">
                             <span
                               className={`block min-w-0 flex-1 truncate pr-1 text-sm font-medium leading-tight ${
                                 reorderMode && !readOnly && !rowFixed ? 'cursor-grab active:cursor-grabbing' : ''
@@ -4584,7 +4595,9 @@ export default function BoardPage(props: Props) {
                               </button>
                             )}
                           </div>
-                          <LoadTrack meter={rowMeter} className="absolute inset-x-1 bottom-px z-[2] h-[3px]" />
+                          <InstantTip text={loadPointsTip(rowMeter)} className="-my-1 block w-full py-1">
+                            <LoadTrack meter={rowMeter} className="h-[3px] w-full" />
+                          </InstantTip>
                           <span className="bro-cell-spacer invisible block leading-none" aria-hidden>
                             0
                           </span>
@@ -6494,10 +6507,26 @@ type BoardLoad = {
   unassignedAuthor: LoadMeter;
 };
 
+function selectedSprintEnd(
+  sprints: Array<{ id: number; endDate?: string | null }>,
+  include: Set<number>,
+  exclude: Set<number>,
+): string | null {
+  const picked = [...include].filter((id) => id !== NO_SPRINT);
+  if (include.size > 0 && picked.length === 0) return null;
+  const pool = sprints.filter((sprint) => {
+    if (exclude.has(sprint.id)) return false;
+    if (picked.length === 0) return true;
+    return picked.includes(sprint.id);
+  });
+  return latestSprintEnd(pool);
+}
+
 function collectBoardLoad(
   matrix: BoardMatrix | null,
   doneStatusKeys: ReadonlySet<string>,
   finalKeys: ReadonlySet<string> | null,
+  accept?: (issue: TrackerIssue) => boolean,
 ): BoardLoad {
   const byRowId = new Map<number, LoadMeter>();
   const assigneeIssues = new Map<string, TrackerIssue[]>();
@@ -6510,7 +6539,7 @@ function collectBoardLoad(
     const rowIssues: TrackerIssue[] = [];
     for (const issues of Object.values(row.issuesByColumn || {})) {
       for (const issue of issues || []) {
-        if (!issue || seen.has(issue.key)) continue;
+        if (!issue || seen.has(issue.key) || (accept && !accept(issue))) continue;
         seen.add(issue.key);
         rowIssues.push(issue);
         const assignee = (issue.assigneeDisplay || '').trim();
