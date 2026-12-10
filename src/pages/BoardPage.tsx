@@ -368,9 +368,9 @@ type LeftFilterMemory = {
   excludedAssignees: string[];
 };
 
-function emptyLeftFilters(): LeftFilterMemory {
+function clearedLeftFilters(groups: FilterGroupsOpen): LeftFilterMemory {
   return {
-    groups: loadFilterGroups(),
+    groups,
     sprint: null,
     reviewer: null,
     qa: null,
@@ -387,6 +387,10 @@ function emptyLeftFilters(): LeftFilterMemory {
     excludedAuthors: [],
     excludedAssignees: [],
   };
+}
+
+function emptyLeftFilters(): LeftFilterMemory {
+  return clearedLeftFilters(loadFilterGroups());
 }
 
 function asStringList(value: unknown): string[] {
@@ -448,6 +452,15 @@ function loadLeftFilters(boardId: number | null): LeftFilterMemory {
 function saveLeftFilters(boardId: number, memory: LeftFilterMemory): void {
   const map = readLeftFilterMap();
   map[String(boardId)] = memory;
+  localStorage.setItem(LEFT_FILTERS_KEY, JSON.stringify(map));
+}
+
+function clearStoredFilterChoices(boardId: number | null, groups: FilterGroupsOpen): void {
+  const map = readLeftFilterMap();
+  for (const key of Object.keys(map)) {
+    map[key] = clearedLeftFilters(normalizeLeftFilters(map[key]).groups);
+  }
+  if (boardId != null) map[String(boardId)] = clearedLeftFilters(groups);
   localStorage.setItem(LEFT_FILTERS_KEY, JSON.stringify(map));
 }
 
@@ -2649,7 +2662,7 @@ export default function BoardPage(props: Props) {
   function resetEveryFilter() {
     if (reorderMode) leaveReorder();
     setCastOn(false);
-    localStorage.removeItem(LEFT_FILTERS_KEY);
+    clearStoredFilterChoices(filterOwnerRef.current, filterGroupOpen);
     clearFadePreview();
     fadeThen(() => {
       resetTaskFiltersNow();
