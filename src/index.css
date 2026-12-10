@@ -746,11 +746,3 @@ a[href],
 .bro-load-bar {
   animation: bro-load 1.1s ease-in-out infinite;
 }
-
-.metrics-day-strip {
-  scrollbar-width: none;
-}
-
-.metrics-day-strip::-webkit-scrollbar {
-  display: none;
-}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject, type UIEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type UIEvent } from 'react';
 import type { BoardMatrix, SavedBoard } from '@shared/types';
 import { formatDays } from '@shared/columnMeta';
 import { localTodayIso } from '@shared/loadMeter';
@@ -438,27 +438,24 @@ function SplitBar(props: {
     <div className={`flex w-full overflow-hidden bg-slate-200 ${props.height}`}>
       {total === 0
         ? null
-        : parts.map((part) =>
-            part.value <= 0 ? null : (
+        : parts.map((part) => {
+            if (part.value <= 0) return null;
+            const share = (part.value / total) * 100;
+            return (
               <span
                 key={part.stage}
-                className="block h-full"
-                style={{ width: `${(part.value / total) * 100}%`, minWidth: 6 }}
+                className={`block h-full min-w-0 overflow-hidden ${part.className} ${props.active === part.stage ? 'brightness-75' : ''}`}
+                style={{ flex: `0 0 ${share}%` }}
               >
                 <InstantTip
                   text={`${STAGE_LABEL[part.stage]}: ${formatPoints(part.value)} ${unit}`}
                   className="block h-full"
                 >
-                  <button
-                    type="button"
-                    aria-pressed={props.active === part.stage}
-                    className={`h-full w-full ${part.className} ${props.active === part.stage ? 'brightness-75' : ''}`}
-                    onClick={() => props.onStage(part.stage)}
-                  />
+                  <button type="button" aria-pressed={props.active === part.stage} className="block h-full w-full" onClick={() => props.onStage(part.stage)} />
                 </InstantTip>
               </span>
-            ),
-          )}
+            );
+          })}
     </div>
   );
 }
@@ -474,7 +471,21 @@ function Ribbon(props: {
   onTask: (task: MetricsTask) => void;
 }) {
   const ribbonRef = useRef<HTMLDivElement>(null);
+  const dayScroll = useRef(0);
   const { model, days } = props;
+  function applyShift() {
+    const root = ribbonRef.current;
+    if (!root) return;
+    const shift = `translateX(-${dayScroll.current}px)`;
+    for (const node of root.querySelectorAll<HTMLElement>('[data-day-shift]')) node.style.transform = shift;
+  }
+  function shiftDays(event: UIEvent<HTMLDivElement>) {
+    dayScroll.current = event.currentTarget.scrollLeft;
+    applyShift();
+  }
+  useLayoutEffect(() => {
+    applyShift();
+  });
   if (!model.people.length) {
     return <div className="min-w-0 flex-1 px-4 py-6 text-sm text-slate-500">В спринте нет задач.</div>;
   }
@@ -518,14 +529,6 @@ function Ribbon(props: {
   }
 
   const trackWidth = days.length * METRICS_DAY_PX + METRICS_GRID_PAD;
-  function syncDays(event: UIEvent<HTMLDivElement>) {
-    const root = ribbonRef.current;
-    if (!root) return;
-    const left = event.currentTarget.scrollLeft;
-    for (const node of root.querySelectorAll<HTMLDivElement>('[data-day-strip]')) {
-      if (node !== event.currentTarget && node.scrollLeft !== left) node.scrollLeft = left;
-    }
-  }
 
   return (
     <div ref={ribbonRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -534,7 +537,7 @@ function Ribbon(props: {
           <div className="w-40 px-2 py-1 text-[11px] text-slate-500">Люди</div>
           <div className="w-24 px-1 py-1 text-[11px] text-slate-500">Без даты</div>
         </div>
-        <div className="min-w-0 flex-1 overflow-x-auto" data-day-strip="" onScroll={syncDays}>
+        <div className="min-w-0 flex-1 overflow-x-auto" onScroll={shiftDays}>
           <div className="relative flex" style={{ width: trackWidth }}>
             {days.map((day, index) => {
               const due = model.tasks.filter((task) => task.deadline === day).map((task) => task.key);
@@ -568,7 +571,7 @@ function Ribbon(props: {
         </div>
         <div className="w-44 shrink-0 border-l border-slate-200 px-2 py-1 text-[11px] text-slate-500">Ещё не начато</div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         {model.people.map((person) => (
           <PersonLane
             key={person.name}
@@ -580,7 +583,6 @@ function Ribbon(props: {
             trackWidth={trackWidth}
             pressed={personPressed(props.slice, person.name)}
             selectedKey={props.selectedKey}
-            onScroll={syncDays}
             onPerson={() => props.onPerson(person.name)}
             onTask={props.onTask}
           />
@@ -599,7 +601,6 @@ function PersonLane(props: {
   trackWidth: number;
   pressed: boolean;
   selectedKey: string | null;
-  onScroll: (event: UIEvent<HTMLDivElement>) => void;
   onPerson: () => void;
   onTask: (task: MetricsTask) => void;
 }) {
@@ -607,7 +608,7 @@ function PersonLane(props: {
   const lanes = chips.reduce((max, chip) => Math.max(max, chip.lane + 1), 1);
   const undated = props.tasks.filter((task) => task.stage !== 'ahead' && !isCalendarTask(task, props.days, props.today));
   const ahead = props.tasks.filter((task) => task.stage === 'ahead').sort(aheadRank);
-  const rowH = Math.max(40, lanes * 26 + 8);
+  const rowH = Math.max(40, lanes * 26 + 8, undated.length * 24 + 8, ahead.length * 24 + 8);
   const byKey = new Map(props.tasks.map((task) => [task.key, task]));
   const todayIndex = props.days.indexOf(props.today);
   return (
@@ -616,7 +617,7 @@ function PersonLane(props: {
         <div className="flex w-40 items-start px-2 py-1">
           <PersonButton name={props.person.name} pressed={props.pressed} onClick={props.onPerson} />
         </div>
-        <div className="flex w-24 flex-col gap-1 overflow-auto border-l border-slate-100 px-1 py-1" style={{ height: rowH }}>
+        <div className="flex w-24 flex-col gap-1 overflow-hidden border-l border-slate-100 px-1 py-1">
           {undated.map((task) => (
             <TaskChip
               key={task.key}
@@ -633,8 +634,8 @@ function PersonLane(props: {
           ))}
         </div>
       </div>
-      <div className="metrics-day-strip min-w-0 flex-1 overflow-x-auto" data-day-strip="" onScroll={props.onScroll}>
-        <div className="relative" style={{ width: props.trackWidth, height: rowH }}>
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="relative" data-day-shift="" style={{ width: props.trackWidth, height: rowH }}>
           {todayIndex >= 0 && (
             <span
               className="absolute inset-y-0 bg-slate-100"
@@ -667,7 +668,7 @@ function PersonLane(props: {
           })}
         </div>
       </div>
-      <div className="flex w-44 shrink-0 flex-col gap-1 overflow-auto border-l border-slate-100 bg-white px-1 py-1" style={{ height: rowH }}>
+      <div className="flex w-44 shrink-0 flex-col gap-1 overflow-hidden border-l border-slate-100 bg-white px-1 py-1">
         {ahead.map((task) => (
           <TaskChip
             key={task.key}
@@ -691,7 +692,10 @@ function PeopleRail(props: {
 }) {
   return (
     <aside className="flex w-72 shrink-0 flex-col overflow-auto border-l border-slate-200 bg-slate-50 px-3 py-3">
-      <p className="mb-3 text-[11px] leading-snug text-slate-500">{props.model.roleNote}</p>
+      <p className="mb-2 text-[11px] leading-snug text-slate-500">{props.model.roleNote}</p>
+      <p className="mb-3 text-[11px] leading-snug text-slate-500">
+        Полоса — доля очков этого человека: зелёное сделано, синее в работе, серое ещё не начато. Если оценок нет, полоса считает задачи.
+      </p>
       {GROUPS.map((group) => {
         const rows = props.model.people.filter((person) => person.group === group.id);
         if (!rows.length) return null;
@@ -706,7 +710,7 @@ function PeopleRail(props: {
                     <SplitBar
                       totals={person}
                       mode={person.estimated > 0 ? 'points' : 'tasks'}
-                      height="h-2"
+                      height="h-3"
                       active={personStage(props.slice, person.name)}
                       onStage={(stage) => props.onPersonStage(person.name, stage)}
                     />
