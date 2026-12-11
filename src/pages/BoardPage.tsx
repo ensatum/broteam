@@ -1915,7 +1915,7 @@ export default function BoardPage(props: Props) {
       return boardStatusTotals(sourceMatrix, doneStatusKeys, finalKeys);
     } catch (error) {
       sessionLog('error', 'boardStatusTotals', { error, matrix: describeMatrix(sourceMatrix) });
-      return { open: 0, done: 0, total: 0 };
+      return { open: 0, done: 0, total: 0, critical: 0 };
     }
   }, [sourceMatrix, doneStatusKeys, finalKeys]);
   useEffect(() => {
@@ -3383,6 +3383,7 @@ export default function BoardPage(props: Props) {
     if (boardScope === 'changes') return unseenChangeKeys.has(issue.key);
     if (boardScope === 'done') return issueIsBoardDone(issue, doneStatusKeys, finalKeys);
     if (boardScope === 'open') return !issueIsBoardDone(issue, doneStatusKeys, finalKeys);
+    if (boardScope === 'critical') return isAboveNormalPriority(issue);
     return true;
   });
   const listedIssues =
@@ -4049,6 +4050,20 @@ export default function BoardPage(props: Props) {
                   </button>
                 </InstantTip>
               )}
+              <InstantTip text="Крит" className="inline-flex h-5 items-center">
+                <button
+                  type="button"
+                  className={scopeBadgeClass(
+                    boardScope === 'critical',
+                    'bg-orange-100 text-orange-950',
+                    'bg-orange-950 text-orange-100',
+                  )}
+                  onClick={() => chooseBoardScope('critical')}
+                >
+                  <PriorityIcon className="h-3.5 w-3.5" />
+                  {boardTotals.critical}
+                </button>
+              </InstantTip>
               <InstantTip text="Готово" className="inline-flex h-5 items-center">
                 <button
                   type="button"
@@ -6330,7 +6345,7 @@ function applyFilters(
   return { ...matrix, developers, columnTotals, grandTotal };
 }
 
-type BoardScope = 'changes' | 'done' | 'open' | 'total';
+type BoardScope = 'changes' | 'done' | 'open' | 'total' | 'critical';
 
 function applyBoardScope(
   matrix: BoardMatrix,
@@ -6343,6 +6358,7 @@ function applyBoardScope(
   const match = (issue: TrackerIssue) => {
     if (scope === 'changes') return changeKeys.has(issue.key);
     if (scope === 'done') return issueIsBoardDone(issue, doneStatusKeys, finalKeys);
+    if (scope === 'critical') return isAboveNormalPriority(issue);
     return !issueIsBoardDone(issue, doneStatusKeys, finalKeys);
   };
   const developers = matrix.developers.map((row) => {
@@ -6456,11 +6472,12 @@ function boardStatusTotals(
   matrix: BoardMatrix | null,
   doneStatusKeys: ReadonlySet<string> | undefined,
   finalKeys: ReadonlySet<string> | null,
-): { open: number; done: number; total: number } {
-  if (!matrix) return { open: 0, done: 0, total: 0 };
+): { open: number; done: number; total: number; critical: number } {
+  if (!matrix) return { open: 0, done: 0, total: 0, critical: 0 };
   const seen = new Set<string>();
   let done = 0;
   let total = 0;
+  let critical = 0;
   for (const row of matrix.developers) {
     for (const [statusKey, issues] of Object.entries(row.issuesByColumn)) {
       for (const issue of issues) {
@@ -6468,10 +6485,11 @@ function boardStatusTotals(
         seen.add(issue.key);
         total += 1;
         if (issueIsBoardDone(issue, doneStatusKeys, finalKeys)) done += 1;
+        if (isAboveNormalPriority(issue)) critical += 1;
       }
     }
   }
-  return { open: Math.max(0, total - done), done, total };
+  return { open: Math.max(0, total - done), done, total, critical };
 }
 
 function countUnassignedIssues(
