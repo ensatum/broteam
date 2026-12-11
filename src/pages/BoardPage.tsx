@@ -3141,7 +3141,7 @@ export default function BoardPage(props: Props) {
   );
   const grandPoints = storyPointsTotal(grandIssues);
   const grandOpenPoints = storyPointsTotal(grandIssues.filter((issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys)));
-  const showPending = grandFigures.open > 0 && !reorderMode;
+  const showPending = grandFigures.open > 0 && !reorderMode && boardScope !== 'open';
   const dataCols = slots.length + (showPending ? 2 : 1);
   const developerRows = matrix.developers;
   function columnDropMark(statusKey: string): string {
