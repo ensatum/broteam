@@ -1205,22 +1205,25 @@ export function NoteClipboardButton({
   );
 }
 
-/** Past-sprint marker — same red as bookmark */
+/** Other-sprint marker. Past is red, next keeps the calendar blue. */
 export function PastSprintBadge({
-  title = 'Задача из прошлого спринта',
+  title = 'Задача из другого спринта',
+  tone = 'next',
   size = 'sm',
   className = '',
 }: {
   title?: string;
+  tone?: 'past' | 'next';
   size?: 'sm' | 'md';
   className?: string;
 }) {
   const sizeClass = size === 'sm' ? 'h-4 w-4' : 'h-[18px] w-[18px]';
   const iconClass = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
+  const color = tone === 'past' ? 'text-red-600' : 'text-[#1a91db]';
   return (
     <span
       title={title}
-      className={`inline-flex items-center justify-center bg-transparent text-[#1a91db] ${sizeClass} ${className}`}
+      className={`inline-flex items-center justify-center bg-transparent ${color} ${sizeClass} ${className}`}
     >
       <CalendarIcon className={iconClass} />
     </span>
@@ -1462,7 +1465,7 @@ export function CellBadgeStack(props: {
   }
   if (model.pastSprint) {
     micro.push(
-      <span key="past" title="Задача из прошлого спринта" className="text-[#1a91db]">
+      <span key="past" title="Есть задачи из другого спринта" className="text-[#1a91db]">
         <CalendarIcon className="h-2 w-2" />
       </span>,
     );

@@ -1880,7 +1880,14 @@ export default function BoardPage(props: Props) {
   const sprintHeader = describeSprintHeader(sprintCounts, activeSprints, props.snapshotDate || null);
   const sprintTitle = sprintHeader.title;
   const sprintPeriod = sprintHeader.period;
-  const sprintOutdated = sprintHeader.stale;
+  const sprintMark = sprintHeader.mark;
+  const referenceSprintId = sprintHeader.namedId ?? currentSprintId;
+  function otherSprintTone(sprintId: number): 'past' | 'next' {
+    const reference = sprintCounts.find((sprint) => sprint.id === referenceSprintId);
+    const task = sprintCounts.find((sprint) => sprint.id === sprintId);
+    if (!task || !reference) return sprintId < (referenceSprintId ?? sprintId) ? 'past' : 'next';
+    return sprintSide(task, reference);
+  }
   const sprintDaysLeft = daysUntil(
     selectedSprintEnd(sprintCounts, activeSprints, excludedSprints),
     localTodayIso(props.snapshotDate),
@@ -1927,7 +1934,7 @@ export default function BoardPage(props: Props) {
     props.onHeaderChange({
       title: sprintTitle,
       period: sprintPeriod,
-      outdated: sprintOutdated != null,
+      outdated: sprintMark === 'устарел' || sprintMark === 'устарели',
       previous: sprintHeader.extra == null && !activeSprints.size,
       open: boardTotals.open,
       done: boardTotals.done,
@@ -1937,7 +1944,7 @@ export default function BoardPage(props: Props) {
     sourceMatrix,
     sprintTitle,
     sprintPeriod,
-    sprintOutdated,
+    sprintMark,
     sprintHeader.extra,
     activeSprints,
     boardTotals,
@@ -3404,7 +3411,7 @@ export default function BoardPage(props: Props) {
     (issue) =>
       !issueIsBoardDone(issue, doneStatusKeys, finalKeys) &&
       issue.sprintId != null &&
-      issue.sprintId !== currentSprintId,
+      issue.sprintId !== referenceSprintId,
   );
   const createdAtByKey = new Map<string, string | null | undefined>();
   for (const row of (reflowed?.matrix ?? sourceMatrix).developers) {
@@ -3450,7 +3457,7 @@ export default function BoardPage(props: Props) {
           if (
             otherSprintFilter &&
             (issueIsBoardDone(issue, doneStatusKeys, finalKeys) ||
-              !(issue.sprintId != null && issue.sprintId !== currentSprintId))
+              !(issue.sprintId != null && issue.sprintId !== referenceSprintId))
           ) {
             return false;
           }
@@ -3561,6 +3568,8 @@ export default function BoardPage(props: Props) {
       sourceMatrix={sourceMatrix}
       columns={columns}
       currentSprintId={currentSprintId}
+      referenceSprintId={referenceSprintId}
+      otherSprintTone={otherSprintTone}
       doneStatusKeys={doneStatusKeys}
       finalKeys={finalKeys}
       readOnly={readOnly}
@@ -3983,8 +3992,14 @@ export default function BoardPage(props: Props) {
                   {sprintPeriod}
                 </span>
               )}
-              {sprintOutdated && (
-                <span className="shrink-0 text-[10px] font-semibold text-red-600">{sprintOutdated}</span>
+              {sprintMark && (
+                <span
+                  className={`shrink-0 text-[10px] font-semibold ${
+                    sprintMark === 'следующий' ? 'text-[#1a91db]' : 'text-red-600'
+                  }`}
+                >
+                  {sprintMark}
+                </span>
               )}
             </div>
             </div>
@@ -5273,6 +5288,8 @@ function TasksDock(props: {
   sourceMatrix: BoardMatrix;
   columns: BoardColumnConfig[];
   currentSprintId?: number | null;
+  referenceSprintId?: number | null;
+  otherSprintTone?: (sprintId: number) => 'past' | 'next';
   doneStatusKeys?: ReadonlySet<string>;
   finalKeys: ReadonlySet<string> | null;
   readOnly: boolean;
@@ -5429,7 +5446,7 @@ function TasksDock(props: {
               {props.highPriorityCount}
             </FilterIconButton>
             <FilterIconButton
-              title={filterTip(props.otherSprintFilter, 'Чужой спринт')}
+              title={filterTip(props.otherSprintFilter, 'Другой спринт')}
               active={props.otherSprintFilter}
               pinned={props.sprintPinned}
               className={filterButtonClass(props.otherSprintFilter, props.sprintPinned)}
@@ -5539,6 +5556,8 @@ function TasksDock(props: {
               issueBookmarks={props.sourceMatrix.issueBookmarks || {}}
               issueBookmarkCreatedAt={props.sourceMatrix.issueBookmarkCreatedAt || {}}
               currentSprintId={props.currentSprintId}
+              referenceSprintId={props.referenceSprintId}
+              otherSprintTone={props.otherSprintTone}
               doneStatusKeys={props.doneStatusKeys}
               finalKeys={props.finalKeys}
               readOnly={props.readOnly}
@@ -6762,23 +6781,25 @@ function describeSprintHeader(
   sprintCounts: SprintHead[],
   activeSprints: Set<number>,
   snapshotDate: string | null,
-): { title: string; extra: number | null; period: string | null; stale: 'устарел' | 'устарели' | null } {
+): {
+  title: string;
+  extra: number | null;
+  period: string | null;
+  mark: SprintMark;
+  namedId: number | null;
+} {
   const selected = sprintCounts.filter((sprint) => activeSprints.has(sprint.id));
   if (selected.length === 0) {
     if (activeSprints.has(NO_SPRINT)) {
-      return { title: 'Без спринта', extra: null, period: null, stale: null };
+      return { title: 'Без спринта', extra: null, period: null, mark: null, namedId: null };
     }
     const span = sprintSpan(sprintCounts);
-    const noneCurrent =
-      sprintCounts.length > 0 &&
-      sprintCounts.every((sprint) =>
-        isSprintOutdated(sprint.startDate ?? null, sprint.endDate ?? null, snapshotDate),
-      );
     return {
       title: 'Все спринты',
       extra: null,
       period: formatSprintPeriod(span.start, span.end),
-      stale: noneCurrent ? 'устарели' : null,
+      mark: collectiveSprintMark(sprintCounts, snapshotDate),
+      namedId: null,
     };
   }
   if (selected.length === 1) {
@@ -6787,9 +6808,8 @@ function describeSprintHeader(
       title: sprint.name,
       extra: null,
       period: formatSprintPeriod(sprint.startDate ?? null, sprint.endDate ?? null),
-      stale: isSprintOutdated(sprint.startDate ?? null, sprint.endDate ?? null, snapshotDate)
-        ? 'устарел'
-        : null,
+      mark: namedSprintMark(sprint, snapshotDate),
+      namedId: sprint.id,
     };
   }
   const freshest = [...selected].sort(compareSprintsNewestFirst)[0];
@@ -6798,8 +6818,28 @@ function describeSprintHeader(
     title: freshest.name,
     extra: selected.length - 1,
     period: formatSprintPeriod(span.start, span.end),
-    stale: isSprintOutdated(span.start, span.end, snapshotDate) ? 'устарел' : null,
+    mark: namedSprintMark(freshest, snapshotDate),
+    namedId: freshest.id,
   };
+}
+
+type SprintMark = 'устарел' | 'устарели' | 'следующий' | null;
+
+function namedSprintMark(sprint: SprintHead, snapshotDate: string | null): SprintMark {
+  const phase = sprintPhase(sprint.startDate ?? null, sprint.endDate ?? null, snapshotDate);
+  if (phase === 'past') return 'устарел';
+  if (phase === 'next') return 'следующий';
+  return null;
+}
+
+function collectiveSprintMark(sprints: SprintHead[], snapshotDate: string | null): SprintMark {
+  if (sprints.length === 0) return null;
+  const phases = sprints.map((sprint) =>
+    sprintPhase(sprint.startDate ?? null, sprint.endDate ?? null, snapshotDate),
+  );
+  if (phases.every((phase) => phase === 'past')) return 'устарели';
+  if (phases.every((phase) => phase === 'next')) return 'следующий';
+  return null;
 }
 
 function sprintSpan(sprints: SprintHead[]): { start: string | null; end: string | null } {
@@ -6875,24 +6915,29 @@ function parseDateOnly(value: string): Date | null {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
-/**
- * Outdated when the reference date (snapshot date, else today)
- * falls strictly outside [start, end]. Missing bounds are ignored.
- */
-function isSprintOutdated(
+/** Today before the start is next, after the end is past. Missing bounds are ignored. */
+function sprintPhase(
   start: string | null,
   end: string | null,
   snapshotDate: string | null,
-): boolean {
-  if (!start && !end) return false;
+): 'past' | 'next' | 'now' {
+  if (!start && !end) return 'now';
   const ref = snapshotDate ? parseDateOnly(snapshotDate) : new Date();
-  if (!ref) return false;
+  if (!ref) return 'now';
   const refDay = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
   const startDay = start ? parseDateOnly(start) : null;
   const endDay = end ? parseDateOnly(end) : null;
-  if (startDay && refDay < startDay) return true;
-  if (endDay && refDay > endDay) return true;
-  return false;
+  if (startDay && refDay < startDay) return 'next';
+  if (endDay && refDay > endDay) return 'past';
+  return 'now';
+}
+
+/** Negative when the task sprint started before the one named in the header. */
+function sprintSide(
+  task: SprintHead,
+  reference: SprintHead,
+): 'past' | 'next' {
+  return compareSprintsNewestFirst(task, reference) > 0 ? 'past' : 'next';
 }
 
 function SprintHeaderStats(props: {

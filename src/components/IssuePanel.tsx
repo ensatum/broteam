@@ -68,6 +68,8 @@ type Props = {
   issueNoteUpdatedAt?: Record<string, string>;
   issueBookmarkCreatedAt?: Record<string, string>;
   currentSprintId?: number | null;
+  referenceSprintId?: number | null;
+  otherSprintTone?: (sprintId: number) => 'past' | 'next';
   doneStatusKeys?: ReadonlySet<string>;
   finalKeys?: ReadonlySet<string> | null;
   readOnly: boolean;
@@ -312,7 +314,7 @@ export default function IssuePanel(props: Props) {
         (issue) =>
           !issueIsBoardDone(issue, props.doneStatusKeys, props.finalKeys) &&
           issue.sprintId != null &&
-          issue.sprintId !== props.currentSprintId,
+          issue.sprintId !== (props.referenceSprintId ?? props.currentSprintId),
       );
     }
     if (props.onlyWithChanges) {
@@ -339,6 +341,7 @@ export default function IssuePanel(props: Props) {
     props.changeByKey,
     props.doneStatusKeys,
     props.currentSprintId,
+    props.referenceSprintId,
     props.issueNotes,
     props.issueBookmarks,
     props.people,
@@ -626,8 +629,14 @@ export default function IssuePanel(props: Props) {
           });
           const done = issueIsBoardDone(issue, props.doneStatusKeys, props.finalKeys);
           const timeWarn = done ? null : issueTimeWarn(issue);
-          const pastSprint =
-            !done && issue.sprintId != null && issue.sprintId !== props.currentSprintId;
+          const otherSprint =
+            !done &&
+            issue.sprintId != null &&
+            issue.sprintId !== (props.referenceSprintId ?? props.currentSprintId);
+          const sprintTone =
+            otherSprint && issue.sprintId != null
+              ? props.otherSprintTone?.(issue.sprintId) ?? 'next'
+              : null;
           const isMenuOpen = menuKey === issue.key;
           const openNote = (e: MouseEvent<Element>) => {
             e.stopPropagation();
@@ -664,14 +673,11 @@ export default function IssuePanel(props: Props) {
                 <MissingRoleMark kind="reviewer" tone={badges.reviewerTone} title="Нет ревьюера" />
               )}
               {timeWarn && <ClockBadge size="sm" title={formatIssueClockTitle(issue, timeWarn)} />}
-              {pastSprint && (
+              {sprintTone && (
                 <PastSprintBadge
                   size="sm"
-                  title={
-                    issue.sprintName
-                      ? `Задача из прошлого спринта: ${issue.sprintName}`
-                      : 'Задача из прошлого спринта'
-                  }
+                  tone={sprintTone}
+                  title={sprintToneTitle(sprintTone, issue.sprintName)}
                 />
               )}
             </>
@@ -1270,5 +1276,10 @@ export function NoteEditorPopup(props: {
     </div>,
     document.body,
   );
+}
+
+function sprintToneTitle(tone: 'past' | 'next', name: string | null): string {
+  const label = tone === 'past' ? 'Задача из прошлого спринта' : 'Задача из следующего спринта';
+  return name ? `${label}: ${name}` : label;
 }
 
