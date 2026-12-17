@@ -259,7 +259,9 @@ function CatalogMenu(props: {
           >
             {props.side === 'both' && props.templates && props.templates.length > 0 && (
               <div className="border-b border-slate-200 px-2 py-2">
-                <div className="flex items-start gap-2">
+                <div className="text-xs font-medium text-slate-800">Шаблон</div>
+                <div className="text-[10px] leading-snug text-slate-400">Комбинация структуры и палитры</div>
+                <div className="mt-1.5 flex items-start gap-2">
                   <div className="flex min-w-0 flex-1 flex-wrap gap-1">
                     {props.templates.map((template) => {
                       const selected = template.id === props.activeTemplateId;
