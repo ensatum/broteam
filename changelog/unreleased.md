@@ -7,3 +7,4 @@ Included changes since last build:
 - feat(settings): fold every group from the board column row
 - fix(settings): ask before leaving unsaved story points
 - fix(settings): split the story points intro
+- fix(settings): list member columns on the group row

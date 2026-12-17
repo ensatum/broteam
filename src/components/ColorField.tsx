@@ -4,7 +4,7 @@ type Props = {
   value: string;
   onChange: (hex: string) => void;
   className?: string;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
 };
 
 function normalizeHex(raw: string): string | null {
@@ -65,9 +65,11 @@ export default function ColorField({ value, onChange, className = '', size = 'md
   const popRef = useRef<HTMLDivElement>(null);
   const [h, s, l] = hexToHsl(hex);
   const swatch =
-    size === 'sm'
-      ? 'h-5 w-5 shrink-0 rounded border border-slate-300'
-      : 'h-8 w-8 shrink-0 rounded border border-slate-300';
+    size === 'xs'
+      ? 'h-4 w-4 shrink-0 rounded border border-slate-300'
+      : size === 'sm'
+        ? 'h-5 w-5 shrink-0 rounded border border-slate-300'
+        : 'h-8 w-8 shrink-0 rounded border border-slate-300';
 
   useEffect(() => {
     if (!open) return;

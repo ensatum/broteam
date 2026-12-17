@@ -1683,7 +1683,7 @@ export default function SettingsPage(props: Props) {
                       if (node) listNodes.current.set(board.id, node);
                       else listNodes.current.delete(board.id);
                     }}
-                    className="flex flex-col gap-1"
+                    className="flex flex-col gap-0.5"
                   >
                   {(() => {
                     const draggingHere = columnDrag?.boardId === board.id ? columnDrag : null;
@@ -2655,6 +2655,15 @@ function sectionSlot(list: HTMLElement, clientY: number): BoardSlot {
   return { kind: 'section', index: cards.length };
 }
 
+function groupMemberNames(columns: BoardColumnConfig[], groupId: number): string {
+  return columns
+    .filter((column) => column.groupId === groupId)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+    .map((column) => column.columnName || column.statusDisplay)
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function ColumnGroupCard(props: {
   group: ColumnGroup;
   columns: BoardColumnConfig[];
@@ -2677,24 +2686,24 @@ function ColumnGroupCard(props: {
           <div
             data-group-card
             data-group-id={group.id}
-            className="flex flex-col gap-1 rounded border-2 p-1.5"
+            className="flex flex-col gap-0.5 rounded border-2 p-1"
             style={{
               borderColor: group.color || '#64748b',
               backgroundImage: `linear-gradient(to right, ${hexTint(group.color || '#64748b')} 0%, #fff 20%, #fff 100%)`,
             }}
           >
-            <div data-group-header className="flex items-center gap-1.5">
+            <div data-group-header className="flex items-center gap-1">
               <span
                 title="Перетащить"
                 className="inline-flex cursor-grab touch-none text-slate-400"
                 onPointerDown={props.onGripDown}
               >
-                <MoveIcon className="h-3.5 w-3.5" />
+                <MoveIcon className="h-3 w-3" />
               </span>
               <button
                 type="button"
                 title={group.collapsed ? 'Развернуть' : 'Свернуть'}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
                 onClick={() =>
                   void save(
                     props.columns,
@@ -2704,10 +2713,10 @@ function ColumnGroupCard(props: {
                   )
                 }
               >
-                {group.collapsed ? <ArrowRightIcon className="h-3.5 w-3.5" /> : <ArrowDownIcon className="h-3.5 w-3.5" />}
+                {group.collapsed ? <ArrowRightIcon className="h-3 w-3" /> : <ArrowDownIcon className="h-3 w-3" />}
               </button>
               <ColorField
-                size="sm"
+                size="xs"
                 value={group.color || '#64748b'}
                 onChange={(hex) =>
                   void save(
@@ -2717,7 +2726,7 @@ function ColumnGroupCard(props: {
                 }
               />
               <input
-                className="h-7 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 text-xs"
+                className="h-6 w-44 shrink-0 rounded border border-slate-300 bg-white px-1.5 text-[11px]"
                 value={group.name}
                 onChange={(event) =>
                   void save(
@@ -2728,10 +2737,16 @@ function ColumnGroupCard(props: {
                   )
                 }
               />
+              <div
+                className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
+                title={groupMemberNames(props.columns, group.id)}
+              >
+                {groupMemberNames(props.columns, group.id)}
+              </div>
               <button
                 type="button"
                 title="Удалить"
-                className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-red-300 text-red-600 hover:bg-red-50"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-red-300 text-red-600 hover:bg-red-50"
                 onClick={() =>
                   void save(
                     coalesceColumns(props.columns.map((column) =>
@@ -2741,11 +2756,11 @@ function ColumnGroupCard(props: {
                   )
                 }
               >
-                <TrashIcon className="h-3.5 w-3.5" />
+                <TrashIcon className="h-3 w-3" />
               </button>
             </div>
             {!group.collapsed && (
-              <div data-group-body className="flex min-h-6 flex-col gap-1 py-1">
+              <div data-group-body className="flex min-h-5 flex-col gap-0.5 py-0.5">
                 {props.children}
               </div>
             )}
@@ -2764,23 +2779,23 @@ function ColumnEditorRow(props: {
   return (
     <div
       data-column-row
-      className="flex items-center gap-1.5 rounded border border-slate-300 bg-white p-1.5 text-xs shadow-[0_1px_3px_rgba(15,23,42,0.18)]"
+      className="flex items-center gap-1 rounded border border-slate-300 bg-white p-1 text-[11px] shadow-[0_1px_2px_rgba(15,23,42,0.12)]"
     >
       <span
         title="Перетащить"
         className="inline-flex cursor-grab touch-none text-slate-400"
         onPointerDown={props.onGripDown}
       >
-                <MoveIcon className="h-3.5 w-3.5" />
+                <MoveIcon className="h-3 w-3" />
               </span>
-      <ColorField size="sm" value={c.color} onChange={(hex) => props.onChange({ ...c, color: hex })} />
+      <ColorField size="xs" value={c.color} onChange={(hex) => props.onChange({ ...c, color: hex })} />
       <input
-        className="h-7 w-44 shrink-0 rounded border border-slate-300 px-2 text-xs"
+        className="h-6 w-44 shrink-0 rounded border border-slate-300 px-1.5 text-[11px]"
         value={c.alias}
         onChange={(event) => props.onChange({ ...c, alias: event.target.value })}
       />
       <select
-        className="h-7 w-28 shrink-0 rounded border border-slate-300 bg-white px-1 text-[11px] text-slate-700"
+        className="h-6 w-28 shrink-0 rounded border border-slate-300 bg-white px-1 text-[10px] text-slate-700"
         value={c.duty || ''}
         title="Тег колонки"
         onChange={(event) => {
@@ -2803,7 +2818,7 @@ function ColumnEditorRow(props: {
         <option value="final">Финал</option>
       </select>
       <select
-        className="h-7 w-32 shrink-0 rounded border border-slate-300 bg-white px-1 text-[11px] text-slate-700"
+        className="h-6 w-32 shrink-0 rounded border border-slate-300 bg-white px-1 text-[10px] text-slate-700"
         value={c.ownerRole || ''}
         title="Ответственная роль: колонка значит, что задача сейчас в активной работе"
         onChange={(event) => {
@@ -2821,20 +2836,20 @@ function ColumnEditorRow(props: {
         </div>
         {c.sourceStatuses.length > 0 ? (
           <div
-            className="truncate text-[11px] text-slate-500"
+            className="truncate text-[10px] text-slate-500"
             title={c.sourceStatuses.map((status) => status.display).join(', ')}
           >
             {c.sourceStatuses.map((status) => status.display).join(', ')}
           </div>
         ) : c.statusDisplay && c.statusDisplay !== c.columnName ? (
-          <div className="truncate text-[11px] text-slate-500">{c.statusDisplay}</div>
+          <div className="truncate text-[10px] text-slate-500">{c.statusDisplay}</div>
         ) : null}
       </div>
       {props.onLeaveGroup && (
         <button
           type="button"
           title="Убрать из группы"
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-300 text-slate-500 hover:bg-slate-50"
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-300 text-slate-500 hover:bg-slate-50"
           onClick={props.onLeaveGroup}
         >
           ×
