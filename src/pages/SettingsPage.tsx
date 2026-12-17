@@ -1143,8 +1143,15 @@ export default function SettingsPage(props: Props) {
       const draftGroups = groupDraft.filter((group) => group.boardLocalId === board.id);
       const savedColumns = props.columns.filter((column) => column.boardLocalId === board.id);
       const savedGroups = props.groups.filter((group) => group.boardLocalId === board.id);
-      if (appearanceKey(draftColumns, draftGroups) === appearanceKey(savedColumns, savedGroups)) return [];
+      const look = appearanceKey(draftColumns, draftGroups);
+      if (look === appearanceKey(savedColumns, savedGroups)) return [];
       const template = templateById(libraryRef.current, board.templateId || '');
+      const matchesTemplate =
+        Boolean(template) &&
+        template?.structureId === (board.layoutId || '') &&
+        template?.paletteId === (board.paletteId || '') &&
+        templateLook[board.id] === look;
+      if (matchesTemplate) return [];
       const canUpdate = Boolean(template && !isProtectedId(template.id));
       return [{
         boardId: board.id,
