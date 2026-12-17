@@ -101,6 +101,8 @@ export type SavedBoard = {
   paletteId: string;
   /** Id of the layout last applied. Empty means none was chosen. */
   layoutId: string;
+  /** Id of the template last chosen. Empty means none was chosen. */
+  templateId: string;
 };
 
 export function trackerBoardUrl(trackerBoardId: number): string {

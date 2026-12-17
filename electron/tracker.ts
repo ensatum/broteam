@@ -510,9 +510,14 @@ export class TrackerClient {
     if (this.statusTypes) return this.statusTypes;
     const types = new Map<string, string>();
     for (let page = 1; page <= 20; page += 1) {
-      const list = await this.request<Array<{ key?: string; type?: string | null }>>('/v2/statuses', {
-        query: { perPage: 100, page },
-      });
+      const list = await this.request<Array<{ key?: string; type?: string | null }>>(
+        page === 1 ? '/v3/statuses' : '/v2/statuses',
+        page === 1 ? { retries: 1 } : { query: { perPage: 100, page } },
+      ).catch(() =>
+        this.request<Array<{ key?: string; type?: string | null }>>('/v2/statuses', {
+          query: { perPage: 100, page },
+        }),
+      );
       let added = 0;
       for (const status of list) {
         if (!status.key || !status.type) continue;
@@ -542,24 +547,26 @@ export class TrackerClient {
     queueKey?: string,
     excludedTypes?: string[],
   ): Promise<{ columns: TrackerBoardColumn[]; issueTypes: Array<{ key: string; display: string }> }> {
+    type RemoteColumn = {
+      id: string | number;
+      display?: string;
+      name?: string;
+      statuses?: Array<{ key?: string; display?: string }>;
+    };
     const [columns, info] = await Promise.all([
-      this.request<
-        Array<{
-          id: string | number;
-          display?: string;
-          name?: string;
-          statuses?: Array<{ key: string; display: string }>;
-        }>
-      >(`/v2/boards/${boardId}/columns`),
+      this.request<RemoteColumn[]>(`/v3/boards/${boardId}/columns`).catch(() =>
+        this.request<RemoteColumn[]>(`/v2/boards/${boardId}/columns`),
+      ),
       this.boardTypeStatuses(boardId, queueKey, excludedTypes),
     ]);
     const mapped = columns.map((c) => ({
       id: String(c.id),
-      name: c.display || c.name || String(c.id),
-      statuses: (c.statuses || []).map((s) => ({
-        key: s.key,
-        display: s.display,
-      })),
+      name: c.name || c.display || String(c.id),
+      statuses: (c.statuses || []).flatMap((status) => {
+        const key = status.key?.trim() || '';
+        if (!key) return [];
+        return [{ key, display: status.display || key }];
+      }),
     }));
     return {
       columns: info.allowed ? keepStatuses(mapped, info.allowed) : mapped,

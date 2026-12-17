@@ -17,6 +17,7 @@ import { parseSourceStatuses } from '../shared/boardColumns';
 import { coalesceColumns } from '../shared/columnGroups';
 import { liveVersion, settingsIncompatible } from '../shared/version';
 import { storyPointColors, storyPointCopy, type StoryPointColors, type StoryPointCopy } from '../shared/storyPoints';
+import { parseBoardLibrary, type BoardLibrary } from '../shared/boardLibrary';
 
 let db: Database.Database | null = null;
 
@@ -284,6 +285,9 @@ function migratePeopleAndBoards(database: Database.Database): void {
   if (!boardCols.some((column) => column.name === 'layout_id')) {
     database.exec(`ALTER TABLE agile_boards ADD COLUMN layout_id TEXT NOT NULL DEFAULT ''`);
   }
+  if (!boardCols.some((column) => column.name === 'template_id')) {
+    database.exec(`ALTER TABLE agile_boards ADD COLUMN template_id TEXT NOT NULL DEFAULT ''`);
+  }
 
   const boardCount = database.prepare(`SELECT COUNT(*) as c FROM agile_boards`).get() as { c: number };
   if (boardCount.c > 0) return;
@@ -460,6 +464,22 @@ export function writeStoryPointPalette(value: { colors?: unknown; copy?: unknown
   });
   tx();
   return { colors, copy };
+}
+
+export function readBoardLibrary(): BoardLibrary {
+  const raw = getSetting('boardLibrary');
+  if (!raw) return parseBoardLibrary(null);
+  try {
+    return parseBoardLibrary(JSON.parse(raw));
+  } catch {
+    return parseBoardLibrary(null);
+  }
+}
+
+export function writeBoardLibrary(value: unknown): BoardLibrary {
+  const next = parseBoardLibrary(value);
+  setSetting('boardLibrary', JSON.stringify(next));
+  return next;
 }
 
 export function readCloseToTray(): boolean {
@@ -712,7 +732,7 @@ export function listSavedBoards(): SavedBoard[] {
     .prepare(
       `SELECT id, tracker_board_id as trackerBoardId, name, alias, color, queue_key as queueKey,
               issue_type_filter as issueTypeFilter, enabled, sort_order as sortOrder,
-              palette_id as paletteId, layout_id as layoutId
+              palette_id as paletteId, layout_id as layoutId, template_id as templateId
        FROM agile_boards ORDER BY sort_order ASC, id ASC`,
     )
     .all() as Array<{
@@ -727,6 +747,7 @@ export function listSavedBoards(): SavedBoard[] {
     sortOrder: number;
     paletteId: string | null;
     layoutId: string | null;
+    templateId: string | null;
   }>;
   return rows.map((row) => ({
     id: row.id,
@@ -740,6 +761,7 @@ export function listSavedBoards(): SavedBoard[] {
     sortOrder: row.sortOrder,
     paletteId: row.paletteId || '',
     layoutId: row.layoutId || '',
+    templateId: row.templateId || '',
   }));
 }
 
@@ -750,15 +772,15 @@ export function replaceSavedBoards(boards: Array<Omit<SavedBoard, 'id'> & { id?:
     const update = database.prepare(
       `UPDATE agile_boards
        SET tracker_board_id = ?, name = ?, alias = ?, color = ?, queue_key = ?, issue_type_filter = ?,
-           enabled = ?, sort_order = ?, palette_id = ?, layout_id = ?
+           enabled = ?, sort_order = ?, palette_id = ?, layout_id = ?, template_id = ?
        WHERE id = ?`,
     );
     const insert = database.prepare(
       `INSERT INTO agile_boards(
          tracker_board_id, name, alias, color, queue_key, issue_type_filter, enabled, sort_order, palette_id,
-         layout_id
+         layout_id, template_id
        )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const [index, board] of boards.entries()) {
       const order = board.sortOrder ?? index;
@@ -768,6 +790,7 @@ export function replaceSavedBoards(boards: Array<Omit<SavedBoard, 'id'> & { id?:
       const issueTypeFilter = board.issueTypeFilter || '';
       const paletteId = board.paletteId || '';
       const layoutId = board.layoutId || '';
+      const templateId = board.templateId || '';
       if (board.id && database.prepare(`SELECT id FROM agile_boards WHERE id = ?`).get(board.id)) {
         update.run(
           board.trackerBoardId,
@@ -780,6 +803,7 @@ export function replaceSavedBoards(boards: Array<Omit<SavedBoard, 'id'> & { id?:
           order,
           paletteId,
           layoutId,
+          templateId,
           board.id,
         );
         keep.add(board.id);
@@ -795,6 +819,7 @@ export function replaceSavedBoards(boards: Array<Omit<SavedBoard, 'id'> & { id?:
           order,
           paletteId,
           layoutId,
+          templateId,
         );
         keep.add(Number(info.lastInsertRowid));
       }
@@ -834,9 +859,9 @@ export function importSavedBoards(boards: SavedBoard[], activeLocalId: number | 
     const insert = database.prepare(
       `INSERT INTO agile_boards(
          id, tracker_board_id, name, alias, color, queue_key, issue_type_filter, enabled, sort_order, palette_id,
-         layout_id
+         layout_id, template_id
        )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const [index, board] of boards.entries()) {
       insert.run(
@@ -851,6 +876,7 @@ export function importSavedBoards(boards: SavedBoard[], activeLocalId: number | 
         board.sortOrder ?? index,
         board.paletteId || '',
         board.layoutId || '',
+        board.templateId || '',
       );
     }
     const ids = new Set(boards.map((board) => board.id));

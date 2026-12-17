@@ -11,7 +11,8 @@ import type {
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
-import { BOARD_PALETTES, applyPalette } from '@shared/boardPresets';
+import { applyPalette } from '@shared/boardPresets';
+import { emptyBoardLibrary, paletteById, paletteCatalog } from '@shared/boardLibrary';
 import { PaletteMenu } from '../components/PresetMenus';
 import { developerToneHex, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
 import {
@@ -582,6 +583,10 @@ export default function BoardPage(props: Props) {
       ? props.matrix
       : null;
   const [selection, setSelection] = useState<CellSelection | null>(null);
+  const [boardLibrary, setBoardLibrary] = useState(emptyBoardLibrary);
+  useEffect(() => {
+    void window.api.getBoardLibrary().then(setBoardLibrary).catch(() => undefined);
+  }, []);
   const [filtersOpen, setFiltersOpen] = useState(() => loadBoardLayout().filtersOpen);
   const [issuesOpen, setIssuesOpen] = useState(() => loadBoardLayout().issuesOpen);
   const [paintStage, setPaintStage] = useState<'rails' | 'table' | 'list' | 'summary'>('rails');
@@ -1775,7 +1780,7 @@ export default function BoardPage(props: Props) {
     .slice()
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   const activeBoard = props.boards.find((board) => board.id === props.activeBoardId);
-  const paletteName = BOARD_PALETTES.find((palette) => palette.id === activeBoard?.paletteId)?.name || '';
+  const paletteName = paletteCatalog(boardLibrary).find((palette) => palette.id === activeBoard?.paletteId)?.name || '';
   const columnSlot = props.activeBoardId == null ? undefined : columnPrefs[String(props.activeBoardId)];
   const autoSkipColumns = new Set(
     props.activeBoardId == null ? [] : columnAutoSkip[String(props.activeBoardId)] || [],
@@ -2943,7 +2948,7 @@ export default function BoardPage(props: Props) {
 
   async function paintPalette(paletteId: string) {
     const boardId = props.activeBoardId;
-    const palette = BOARD_PALETTES.find((item) => item.id === paletteId);
+    const palette = paletteById(boardLibrary, paletteId);
     if (readOnly || boardId == null || !palette) return;
     const boardColumns = props.columns.filter((column) => column.boardLocalId === boardId);
     const statusTypes = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
@@ -4069,6 +4074,7 @@ export default function BoardPage(props: Props) {
                   selectedId={activeBoard?.paletteId || ''}
                   buttonLabel={paletteName || 'без палитры'}
                   quiet
+                  entries={paletteCatalog(boardLibrary)}
                   onPick={(palette) => {
                     void paintPalette(palette.id).catch((error) => props.onError(error instanceof Error ? error.message : String(error)));
                   }}

@@ -10,6 +10,7 @@ import type {
   SnapshotPayload,
 } from '../shared/types';
 import type { StoryPointColors, StoryPointCopy } from '../shared/storyPoints';
+import type { BoardLibrary } from '../shared/boardLibrary';
 import {
   getBoardConfig,
   clearCachedMatrices,
@@ -31,6 +32,8 @@ import {
   writeStoryPointColors,
   readStoryPointCopy,
   writeStoryPointCopy,
+  readBoardLibrary,
+  writeBoardLibrary,
   setIssueNote,
   deleteDraft,
   upsertSnapshot,
@@ -57,6 +60,7 @@ export type AppBackup = {
     developers: Developer[];
     storyPointColors?: StoryPointColors;
     storyPointTexts?: StoryPointCopy;
+    boardLibrary?: BoardLibrary;
   };
   history?: Array<{ date: string; createdAt: string; payload: SnapshotPayload }>;
   notes?: {
@@ -124,6 +128,7 @@ export function buildBackup(sections: BackupSections): AppBackup {
       developers: listDevelopers(),
       storyPointColors: readStoryPointColors(),
       storyPointTexts: readStoryPointCopy(),
+      boardLibrary: readBoardLibrary(),
     };
   }
 
@@ -254,6 +259,7 @@ export function applyBackup(backup: AppBackup, sections: BackupSections): string
       );
       // The previous install kept one board's tasks. Those rows must not stay
       // on screen as if they belonged to every imported board.
+      if (settings.boardLibrary) writeBoardLibrary(settings.boardLibrary);
       if (settings.storyPointColors) writeStoryPointColors(settings.storyPointColors);
       if (settings.storyPointTexts) writeStoryPointCopy(settings.storyPointTexts);
       clearCachedMatrices();

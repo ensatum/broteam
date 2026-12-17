@@ -48,7 +48,7 @@ function step(groupColor: string, columns: string[]): BoardPalette['steps'][numb
 export const BOARD_TEMPLATES: BoardTemplate[] = [
   {
     id: 'ai',
-    name: 'AI',
+    name: 'IT - AI',
     sections: [
       group('Start', true, [slot(['Новая'], 'New'), slot(['Будем делать'], 'Open', 'development')]),
       group('Hold', true, [
@@ -80,7 +80,7 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
   },
   {
     id: 'scrum',
-    name: 'SCRUM',
+    name: 'IT - Scrum',
     sections: [
       group('Start', false, [
         slot(['Новый'], 'Новый'),
@@ -110,7 +110,7 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
   },
   {
     id: 'legacy',
-    name: 'Legacy',
+    name: 'IT - Legacy',
     sections: [
       lone(slot(['Открыт'], 'Start', 'development')),
       group('Hold', true, [slot(['Требуется информация'], 'Info'), slot(['На доработку'], 'TODO')]),
@@ -132,7 +132,7 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
 export const BOARD_PALETTES: BoardPalette[] = [
   {
     id: 'ai',
-    name: 'Поток AI',
+    name: 'IT - AI',
     steps: [
       step('#ccb233', ['#e6e6c7', '#e0cb71']),
       step('#ff9257', ['#ff9257', '#dc2626', '#e76e6e']),
@@ -145,7 +145,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
   },
   {
     id: 'paints',
-    name: 'Краски',
+    name: 'IT - Scrum',
     steps: [
       step('#ccb233', ['#e6e6c7', '#e0cb71']),
       step('#ff9257', ['#ff9257']),
@@ -158,7 +158,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
   },
   {
     id: 'legacy',
-    name: 'Legacy',
+    name: 'IT - Legacy',
     steps: [
       step('#e0cb71', ['#e0cb71']),
       step('#ff9257', ['#ff9257', '#dc2626']),
@@ -169,7 +169,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
   },
   {
     id: 'light',
-    name: 'Светлая',
+    name: 'Simple',
     steps: [
       step('#c4b48a', ['#e0d6c4', '#d0c4ae', '#c4b48a']),
       step('#c49580', ['#e0d0c4', '#d0b4a4', '#c49580']),
@@ -182,7 +182,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
   },
   {
     id: 'ink',
-    name: 'Чернила',
+    name: 'Grayscale',
     steps: [
       step('#b8bec8', ['#d8dce2', '#c8ced6', '#b8bec8']),
       step('#b4aaa2', ['#d6cec8', '#c4bab4', '#b4aaa2']),
@@ -195,7 +195,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
   },
   {
     id: 'forest',
-    name: 'Лес',
+    name: 'Forest',
     steps: [
       step('#b7c4b0', ['#dce4d6', '#c8d4c0', '#b7c4b0']),
       step('#c4b48a', ['#e6dcc4', '#d4c6a4', '#c4b48a']),
@@ -208,7 +208,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
   },
   {
     id: 'statuses',
-    name: 'Статусы',
+    name: 'Status',
     steps: [
       step('#b0b6bc', ['#d5d8dc', '#b0b6bc', '#9aa1a8']),
       step('#2a62d0', ['#3470dc', '#2a62d0', '#2154b4']),
@@ -340,7 +340,8 @@ export function applyBoardPalette(
 
 export function paletteSwatches(palette: BoardPalette): string[] {
   const size = palette.steps.length;
-  const count = Math.min(5, size);
+  if (!size) return [];
+  const count = 10;
   const colors: string[] = [];
   for (let index = 0; index < count; index += 1) {
     const tone = palette.steps[sample(index, count, size)];
@@ -404,22 +405,12 @@ export function applyStatusGroups(
 }
 
 function statusTypeOf(column: BoardColumnConfig, statusTypes: Record<string, string>): (typeof STATUS_ORDER)[number] | null {
-  const counts = new Map<string, number>();
-  for (const status of column.sourceStatuses) {
-    const type = statusTypes[status.key];
-    if (!type || !STATUS_ORDER.includes(type as (typeof STATUS_ORDER)[number])) continue;
-    counts.set(type, (counts.get(type) || 0) + 1);
-  }
-  let best: (typeof STATUS_ORDER)[number] | null = null;
-  let bestCount = 0;
-  for (const type of STATUS_ORDER) {
-    const count = counts.get(type) || 0;
-    if (count > bestCount) {
-      best = type;
-      bestCount = count;
-    }
-  }
-  return best;
+  const first = column.sourceStatuses[0];
+  if (!first) return null;
+  const type = statusTypes[first.key];
+  return type && STATUS_ORDER.includes(type as (typeof STATUS_ORDER)[number])
+    ? (type as (typeof STATUS_ORDER)[number])
+    : null;
 }
 
 export function applyPalette(

@@ -67,6 +67,8 @@ import {
   writeCloseToTray,
   readStoryPointPalette,
   writeStoryPointPalette,
+  readBoardLibrary,
+  writeBoardLibrary,
 } from './db';
 import { exportBackupToFile, importBackupFromFile, importBackupFromPath, inspectBackupFile, type BackupSections } from './backup';
 import { checkGithub, updateAppFromRepository } from './appUpdate';
@@ -985,6 +987,8 @@ function registerIpc(): void {
     shared: getSummarySource(boardLocalId) != null,
   }));
   ipcMain.handle('summary:open', (_e, request: SummaryBuildRequest) => sliceStoredSummary(request));
+  ipcMain.handle('settings:getBoardLibrary', () => readBoardLibrary());
+  ipcMain.handle('settings:saveBoardLibrary', (_e, value: unknown) => writeBoardLibrary(value));
   ipcMain.handle('settings:getStoryPointPalette', () => readStoryPointPalette());
   ipcMain.handle('settings:saveStoryPointPalette', (_e, value: { colors?: unknown; copy?: unknown }) =>
     writeStoryPointPalette(value),

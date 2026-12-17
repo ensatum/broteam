@@ -14,15 +14,28 @@ import type {
 import type { AppUpdateProgress } from '@shared/appUpdate';
 import { freshBoardColumns } from '@shared/boardColumns';
 import {
-  BOARD_PALETTES,
+  BOARD_TEMPLATES,
   DEFAULT_PALETTE_ID,
-  applyBoardPalette,
   applyBoardTemplate,
   applyFlatOrder,
   applyPalette,
   applyStatusGroups,
 } from '@shared/boardPresets';
-import { LayoutMenu, PaletteMenu } from '../components/PresetMenus';
+import {
+  appearanceKey,
+  commitNaming,
+  deleteCatalogItem,
+  emptyBoardLibrary,
+  paletteById,
+  paletteCatalog,
+  renameCatalogItem,
+  storedStructure,
+  structureCatalog,
+  templateById,
+  templateLabel,
+  type BoardLibrary,
+} from '@shared/boardLibrary';
+import { IssueTypeMenu, PresetCluster } from '../components/PresetMenus';
 import {
   applyBoardDrop,
   boardDragOrigin,
@@ -32,7 +45,7 @@ import {
   type BoardSlot,
   type ColumnSection,
 } from '@shared/columnGroups';
-import { excludedTypeKeys, typeIsExcluded } from '@shared/issueTypeFilter';
+import { excludedTypeKeys } from '@shared/issueTypeFilter';
 import { DEFAULT_GITHUB, DEVELOPER_TONE_PRESETS, PARTICIPANT_ROLES, boardTabChrome, hexTint, normalizeDeveloperTone, trackerBoardUrl } from '@shared/types';
 import { sessionLog } from '../sessionLog';
 import ColorField from '../components/ColorField';
@@ -160,6 +173,18 @@ export default function SettingsPage(props: Props) {
   const [leaveKind, setLeaveKind] = useState<'boards' | 'points'>('boards');
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [naming, setNaming] = useState<null | {
+    leave: boolean;
+    rows: Array<{
+      boardId: number;
+      title: string;
+      canUpdate: boolean;
+      currentName: string;
+      templateId: string;
+      mode: 'update' | 'create';
+      name: string;
+    }>;
+  }>(null);
   const leaveResolve = useRef<((ok: boolean) => void) | null>(null);
   const pointsLeaveRef = useRef<{
     dirty: () => boolean;
@@ -194,6 +219,14 @@ export default function SettingsPage(props: Props) {
   const sectionRef = useRef(section);
   sectionRef.current = section;
   const [issueTypes, setIssueTypes] = useState<Record<number, Array<{ key: string; display: string }>>>({});
+  const [library, setLibrary] = useState<BoardLibrary>(emptyBoardLibrary);
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+  const boardsRef = useRef(savedBoards);
+  boardsRef.current = savedBoards;
+  useEffect(() => {
+    void window.api.getBoardLibrary().then(setLibrary).catch((error) => publishErr('boards', error));
+  }, []);
   const [notice, setNotice] = useState<{ section: SettingsTab; block: string; tone: 'ok' | 'err'; text: string } | null>(null);
   function publishOk(block: string, text: string) {
     const where = sectionRef.current;
@@ -520,6 +553,7 @@ export default function SettingsPage(props: Props) {
           sortOrder: savedBoards.length,
           paletteId: '',
           layoutId: '',
+          templateId: '',
         },
       ]);
       setSavedBoards(next);
@@ -662,7 +696,8 @@ export default function SettingsPage(props: Props) {
             ownerRole: edited.ownerRole,
           };
         });
-      if (sameColumnStructure(savedForBoard, ordered)) {
+      const boardMeta = boardsForPalette.find((item) => item.id === localId);
+      if (sameColumnStructure(savedForBoard, ordered) && boardMeta?.layoutId !== 'statuses') {
         setColDraft((prev) => [
           ...prev.filter((column) => column.boardLocalId !== localId),
           ...withDraftEdits(ordered),
@@ -673,8 +708,9 @@ export default function SettingsPage(props: Props) {
       const firstLoad = !savedForBoard.length && ordered.length > 0;
       let saving = ordered;
       let defaultGroups: ColumnGroup[] | null = null;
-      if (firstLoad) {
-        const paints = BOARD_PALETTES.find((palette) => palette.id === DEFAULT_PALETTE_ID);
+      if (firstLoad || boardMeta?.layoutId === 'statuses') {
+        const paletteId = firstLoad ? DEFAULT_PALETTE_ID : boardMeta?.paletteId || '';
+        const palette = paletteById(libraryRef.current, paletteId);
         try {
           const types = await window.api.listStatusTypes();
           const laid = applyStatusGroups(ordered, localId, types, () => {
@@ -682,11 +718,11 @@ export default function SettingsPage(props: Props) {
             nextGroupId.current -= 1;
             return id;
           });
-          const painted = paints ? applyBoardPalette(laid.columns, laid.groups, paints) : laid;
+          const painted = palette ? applyPalette(laid.columns, laid.groups, palette, types) : laid;
           saving = painted.columns;
           defaultGroups = painted.groups;
         } catch {
-          if (paints) saving = applyBoardPalette(ordered, [], paints).columns;
+          if (palette) saving = applyPalette(ordered, [], palette).columns;
         }
       }
       const others = props.columns.filter((column) => column.boardLocalId !== localId);
@@ -705,7 +741,9 @@ export default function SettingsPage(props: Props) {
       if (firstLoad && boardsForPalette.some((board) => board.id === localId)) {
         const storedBoards = await window.api.replaceSavedBoards(
           boardsForPalette.map((board) =>
-            board.id === localId ? { ...board, paletteId: DEFAULT_PALETTE_ID, layoutId: 'statuses' } : board,
+            board.id === localId
+              ? { ...board, paletteId: DEFAULT_PALETTE_ID, layoutId: 'statuses', templateId: board.templateId || '' }
+              : board,
           ),
         );
         setSavedBoards(storedBoards);
@@ -735,7 +773,7 @@ export default function SettingsPage(props: Props) {
     layoutId: string,
     statusTypes?: Record<string, string>,
   ) {
-    const palette = BOARD_PALETTES.find((item) => item.id === board.paletteId);
+    const palette = paletteById(libraryRef.current, board.paletteId);
     let painted = { columns, groups };
     if (palette) {
       const types = palette.id === 'statuses' ? statusTypes ?? (await window.api.listStatusTypes()) : undefined;
@@ -743,6 +781,95 @@ export default function SettingsPage(props: Props) {
     }
     stageBoardLayout(board.id, painted.columns, painted.groups);
     setSavedBoards((prev) => prev.map((item) => (item.id === board.id ? { ...item, layoutId } : item)));
+  }
+
+  async function applyStructure(board: SavedBoard, structureId: string) {
+    const columns = colDraft.filter((column) => column.boardLocalId === board.id);
+    const allocate = () => {
+      const id = nextGroupId.current;
+      nextGroupId.current -= 1;
+      return id;
+    };
+    const snap = storedStructure(libraryRef.current, structureId);
+    if (snap) {
+      const groups: ColumnGroup[] = [];
+      const next: BoardColumnConfig[] = [];
+      const byKey = new Map(columns.map((column) => [column.statusKey, column]));
+      const used = new Set<string>();
+      for (const section of snap.groups) {
+        const members = section.columns.flatMap((key) => {
+          const column = byKey.get(key);
+          return column ? [column] : [];
+        });
+        if (!members.length) continue;
+        if (!section.name) {
+          for (const column of members) {
+            used.add(column.statusKey);
+            next.push({ ...column, groupId: null });
+          }
+          continue;
+        }
+        const id = allocate();
+        groups.push({
+          id,
+          boardLocalId: board.id,
+          name: section.name,
+          color: '#64748b',
+          sortOrder: groups.length,
+          collapsed: section.collapsed,
+        });
+        for (const column of members) {
+          used.add(column.statusKey);
+          next.push({ ...column, groupId: id });
+        }
+      }
+      for (const column of [...columns].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)) {
+        if (!used.has(column.statusKey)) next.push({ ...column, groupId: null });
+      }
+      await stageLaidOut(
+        board,
+        next.map((column, index) => ({ ...column, sortOrder: index })),
+        groups,
+        structureId,
+      );
+      return;
+    }
+    if (structureId === 'flat') {
+      const applied = applyFlatOrder(columns);
+      await stageLaidOut(board, applied.columns, applied.groups, 'flat');
+      return;
+    }
+    if (structureId === 'statuses') {
+      setBusy(true);
+      try {
+        const types = await window.api.listStatusTypes();
+        const applied = applyStatusGroups(columns, board.id, types, allocate);
+        await stageLaidOut(board, applied.columns, applied.groups, 'statuses', types);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    const template = BOARD_TEMPLATES.find((item) => item.id === structureId);
+    if (!template) return;
+    const applied = applyBoardTemplate(columns, board.id, template, allocate);
+    await stageLaidOut(board, applied.columns, applied.groups, template.id);
+  }
+
+  async function applyPaletteChoice(board: SavedBoard, paletteId: string) {
+    const palette = paletteById(libraryRef.current, paletteId);
+    if (!palette) return;
+    setBusy(true);
+    try {
+      const columns = colDraft.filter((column) => column.boardLocalId === board.id);
+      const groups = groupDraft.filter((group) => group.boardLocalId === board.id);
+      const types = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
+      const applied = applyPalette(columns, groups, palette, types);
+      stageBoardLayout(board.id, applied.columns, applied.groups);
+      setSavedBoards((prev) => prev.map((item) => (item.id === board.id ? { ...item, paletteId } : item)));
+    } finally {
+      setBusy(false);
+    }
   }
   const stageLayoutRef = useRef(stageBoardLayout);
   stageLayoutRef.current = stageBoardLayout;
@@ -882,7 +1009,7 @@ export default function SettingsPage(props: Props) {
   async function saveBoardSettings(): Promise<boolean> {
     setBusy(true);
     try {
-      const orderedBoards = savedBoards.map((board, index) =>
+      const orderedBoards = boardsRef.current.map((board, index) =>
         board.sortOrder === index ? board : { ...board, sortOrder: index },
       );
       const savedBoardsNow = await window.api.replaceSavedBoards(orderedBoards);
@@ -960,6 +1087,73 @@ export default function SettingsPage(props: Props) {
     }
   }
 
+  function appearanceDirtyRows() {
+    return savedBoards.flatMap((board) => {
+      const draftColumns = colDraft.filter((column) => column.boardLocalId === board.id);
+      const draftGroups = groupDraft.filter((group) => group.boardLocalId === board.id);
+      const savedColumns = props.columns.filter((column) => column.boardLocalId === board.id);
+      const savedGroups = props.groups.filter((group) => group.boardLocalId === board.id);
+      if (appearanceKey(draftColumns, draftGroups) === appearanceKey(savedColumns, savedGroups)) return [];
+      const template = templateById(libraryRef.current, board.templateId || '');
+      const canUpdate = Boolean(template && template.id !== 'status');
+      return [{
+        boardId: board.id,
+        title: board.alias || board.name,
+        canUpdate,
+        currentName: template?.name || '',
+        templateId: board.templateId || '',
+        mode: (canUpdate ? 'update' : 'create') as 'update' | 'create',
+        name: '',
+      }];
+    });
+  }
+
+  async function requestBoardSave(leave: boolean): Promise<boolean> {
+    const rows = appearanceDirtyRows();
+    if (rows.length) {
+      setNaming({ leave, rows });
+      return false;
+    }
+    return saveBoardSettings();
+  }
+
+  async function confirmNaming() {
+    if (!naming) return;
+    if (naming.rows.some((row) => row.mode === 'create' && !row.name.trim())) return;
+    setBusy(true);
+    try {
+      const committed = commitNaming(
+        libraryRef.current,
+        naming.rows.map((row) => ({
+          mode: row.mode,
+          name: row.name,
+          templateId: row.templateId,
+          columns: colDraft.filter((column) => column.boardLocalId === row.boardId),
+          groups: groupDraft.filter((group) => group.boardLocalId === row.boardId),
+        })),
+      );
+      const stored = await window.api.saveBoardLibrary(committed.library);
+      setLibrary(stored);
+      const nextBoards = boardsRef.current.map((board) => {
+        const index = naming.rows.findIndex((row) => row.boardId === board.id);
+        if (index < 0) return board;
+        const assigned = committed.assigned[index];
+        return { ...board, templateId: assigned.templateId, layoutId: assigned.layoutId, paletteId: assigned.paletteId };
+      });
+      boardsRef.current = nextBoards;
+      setSavedBoards(nextBoards);
+      const saved = await saveBoardSettings();
+      if (!saved) return;
+      const leave = naming.leave;
+      setNaming(null);
+      if (leave) finishLeave(true);
+    } catch (error) {
+      publishErr('boards', error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const connectionDirty = JSON.stringify(connDraft) !== JSON.stringify(props.connection);
   const githubDirty = githubDraft.remote !== githubSaved.remote || githubDraft.branch !== githubSaved.branch;
   const developersDirty = JSON.stringify(devDraft) !== JSON.stringify(props.developers);
@@ -972,6 +1166,7 @@ export default function SettingsPage(props: Props) {
         issueTypeFilter: board.issueTypeFilter || '',
         paletteId: board.paletteId || '',
         layoutId: board.layoutId || '',
+        templateId: board.templateId || '',
       }))) !==
       JSON.stringify(props.boards.map((board) => ({
         id: board.id,
@@ -980,6 +1175,7 @@ export default function SettingsPage(props: Props) {
         issueTypeFilter: board.issueTypeFilter || '',
         paletteId: board.paletteId || '',
         layoutId: board.layoutId || '',
+        templateId: board.templateId || '',
       }))) ||
     JSON.stringify(groupDraft) !== JSON.stringify(props.groups);
   boardsDirtyRef.current = boardsDirty;
@@ -1541,51 +1737,73 @@ export default function SettingsPage(props: Props) {
                   </button>
                 </div>
                 <div className="space-y-2 border-t border-slate-100 px-2 py-2">
-                  <div className="space-y-1 pb-1">
-                    <div className="text-xs text-slate-500">Типы задач</div>
-                    {issueTypes[board.id] == null ? (
-                      <p className="text-xs text-slate-500">Типы подгружаются при открытии доски.</p>
-                    ) : issueTypes[board.id].length ? (
-                      <div className="flex flex-wrap gap-x-3 gap-y-1">
-                        {issueTypes[board.id].map((type) => (
-                          <label key={type.key} className="flex items-center gap-1.5 text-sm text-slate-700">
-                            <input
-                              type="checkbox"
-                              checked={!typeIsExcluded(board.issueTypeFilter, type.key)}
-                              onChange={() => {
-                                const excluded = new Set(
-                                  excludedTypeKeys(board.issueTypeFilter).map((key) => key.toLowerCase()),
-                                );
-                                const id = type.key.toLowerCase();
-                                if (excluded.has(id)) excluded.delete(id);
-                                else excluded.add(id);
-                                const issueTypeFilter = issueTypes[board.id]
-                                  .filter((item) => excluded.has(item.key.toLowerCase()))
-                                  .map((item) => item.key)
-                                  .join(',');
-                                const next = savedBoards.map((item) =>
-                                  item.id === board.id ? { ...item, issueTypeFilter } : item,
-                                );
-                                setSavedBoards(next);
-                                void patchBoards(next).then(() =>
-                                  loadColumns(board.id, board.trackerBoardId, board.queueKey, issueTypeFilter),
-                                );
-                              }}
-                            />
-                            {type.display}
-                          </label>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-500">
-                        Типы задач прочитать не удалось. Колонки остаются как на доске.
-                      </p>
-                    )}
-                    <p className="text-xs text-slate-500">
-                      По умолчанию отмечены все. Снятый тип убирает его статусы из колонок.
-                    </p>
-                  </div>
                   <div className="flex flex-wrap items-center gap-2">
+                  <IssueTypeMenu
+                    disabled={busy}
+                    types={issueTypes[board.id]}
+                    filter={board.issueTypeFilter}
+                    onToggle={(typeKey) => {
+                      const known = issueTypes[board.id] || [];
+                      const excluded = new Set(excludedTypeKeys(board.issueTypeFilter).map((key) => key.toLowerCase()));
+                      const id = typeKey.toLowerCase();
+                      if (excluded.has(id)) excluded.delete(id);
+                      else excluded.add(id);
+                      const issueTypeFilter = known
+                        .filter((item) => excluded.has(item.key.toLowerCase()))
+                        .map((item) => item.key)
+                        .join(',');
+                      const next = savedBoards.map((item) =>
+                        item.id === board.id ? { ...item, issueTypeFilter } : item,
+                      );
+                      setSavedBoards(next);
+                      void patchBoards(next).then(() =>
+                        loadColumns(board.id, board.trackerBoardId, board.queueKey, issueTypeFilter),
+                      );
+                    }}
+                  />
+                  <span className="h-6 w-px shrink-0 bg-slate-300" aria-hidden />
+                  <PresetCluster
+                    disabled={busy}
+                    templateLabel={templateLabel(
+                      library,
+                      board.templateId || '',
+                      board.layoutId || '',
+                      board.paletteId || '',
+                      appearanceKey(boardColumns, boardGroups) !==
+                        appearanceKey(
+                          props.columns.filter((column) => column.boardLocalId === board.id),
+                          props.groups.filter((group) => group.boardLocalId === board.id),
+                        ),
+                    )}
+                    structureId={board.layoutId || ''}
+                    paletteId={board.paletteId || ''}
+                    structures={structureCatalog(library)}
+                    palettes={paletteCatalog(library)}
+                    onPickStructure={(id) => {
+                      void applyStructure(board, id).catch((error) => publishErr('boards', error));
+                    }}
+                    onPickPalette={(id) => {
+                      void applyPaletteChoice(board, id).catch((error) => publishErr('boards', error));
+                    }}
+                    onRename={(id, name) => {
+                      const next = renameCatalogItem(library, id, name);
+                      setLibrary(next);
+                      void window.api.saveBoardLibrary(next).catch((error) => publishErr('boards', error));
+                    }}
+                    onDelete={(id) => {
+                      const next = deleteCatalogItem(library, id);
+                      setLibrary(next);
+                      setSavedBoards((prev) =>
+                        prev.map((item) => ({
+                          ...item,
+                          layoutId: item.layoutId === id ? '' : item.layoutId,
+                          paletteId: item.paletteId === id ? '' : item.paletteId,
+                          templateId: item.templateId === id ? '' : item.templateId,
+                        })),
+                      );
+                      void window.api.saveBoardLibrary(next).catch((error) => publishErr('boards', error));
+                    }}
+                  />
                   <button
                     type="button"
                     className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -1609,58 +1827,6 @@ export default function SettingsPage(props: Props) {
                     <PlusCircleIcon className="h-4 w-4" />
                     Добавить группу
                   </button>
-                  <LayoutMenu
-                    disabled={busy}
-                    selectedId={board.layoutId || ''}
-                    onPick={(pick) => {
-                      const allocate = () => {
-                        const id = nextGroupId.current;
-                        nextGroupId.current -= 1;
-                        return id;
-                      };
-                      if (pick.kind === 'flat') {
-                        const applied = applyFlatOrder(boardColumns);
-                        void stageLaidOut(board, applied.columns, applied.groups, 'flat').catch((error) =>
-                          publishErr('boards', error),
-                        );
-                        return;
-                      }
-                      if (pick.kind === 'statuses') {
-                        setBusy(true);
-                        void window.api
-                          .listStatusTypes()
-                          .then((types) => {
-                            const applied = applyStatusGroups(boardColumns, board.id, types, allocate);
-                            return stageLaidOut(board, applied.columns, applied.groups, 'statuses', types);
-                          })
-                          .catch((error) => publishErr('boards', error))
-                          .finally(() => setBusy(false));
-                        return;
-                      }
-                      const applied = applyBoardTemplate(boardColumns, board.id, pick.template, allocate);
-                      void stageLaidOut(board, applied.columns, applied.groups, pick.template.id).catch((error) =>
-                        publishErr('boards', error),
-                      );
-                    }}
-                  />
-                  <PaletteMenu
-                    disabled={busy}
-                    selectedId={board.paletteId || ''}
-                    buttonLabel="Палитра"
-                    onPick={(palette) => {
-                      setBusy(true);
-                      void (async () => {
-                        const types = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
-                        const applied = applyPalette(boardColumns, boardGroups, palette, types);
-                        stageBoardLayout(board.id, applied.columns, applied.groups);
-                        setSavedBoards((prev) =>
-                          prev.map((item) => (item.id === board.id ? { ...item, paletteId: palette.id } : item)),
-                        );
-                      })()
-                        .catch((error) => publishErr('boards', error))
-                        .finally(() => setBusy(false));
-                    }}
-                  />
                   {boardGroups.length > 0 && (
                     <button
                       type="button"
@@ -1803,7 +1969,7 @@ export default function SettingsPage(props: Props) {
           dirty={boardsDirty}
           busy={busy}
           label="Сохранить доски"
-          onSave={() => void saveBoardSettings()}
+          onSave={() => void requestBoardSave(false)}
           onCancel={resetBoardDrafts}
         />
       </SettingsSection>
@@ -1867,6 +2033,96 @@ export default function SettingsPage(props: Props) {
       </>
       )}
       </div>
+      {naming &&
+        createPortal(
+          <div className="fixed inset-0 z-[10080] flex items-center justify-center bg-slate-900/40 p-4">
+            <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-4 shadow-xl">
+              <p className="text-sm text-slate-800">Цвет или структура изменены.</p>
+              <div className="mt-3 space-y-3">
+                {naming.rows.map((row) => (
+                  <div key={row.boardId} className="space-y-1">
+                    <p className="text-sm font-medium text-slate-900">{row.title}</p>
+                    {row.canUpdate && (
+                      <label className="flex items-center gap-2 text-sm text-slate-700">
+                        <input
+                          type="radio"
+                          checked={row.mode === 'update'}
+                          onChange={() =>
+                            setNaming((current) =>
+                              current && {
+                                ...current,
+                                rows: current.rows.map((item) =>
+                                  item.boardId === row.boardId ? { ...item, mode: 'update' } : item,
+                                ),
+                              },
+                            )
+                          }
+                        />
+                        Сохранить в «{row.currentName}»
+                      </label>
+                    )}
+                    <label className="flex items-center gap-2 text-sm text-slate-700">
+                      <input
+                        type="radio"
+                        checked={row.mode === 'create'}
+                        onChange={() =>
+                          setNaming((current) =>
+                            current && {
+                              ...current,
+                              rows: current.rows.map((item) =>
+                                item.boardId === row.boardId ? { ...item, mode: 'create' } : item,
+                              ),
+                            },
+                          )
+                        }
+                      />
+                      Новый шаблон
+                    </label>
+                    {row.mode === 'create' && (
+                      <input
+                        className="h-8 w-full rounded border border-slate-300 px-2 text-sm"
+                        placeholder="Название"
+                        value={row.name}
+                        onChange={(event) =>
+                          setNaming((current) =>
+                            current && {
+                              ...current,
+                              rows: current.rows.map((item) =>
+                                item.boardId === row.boardId ? { ...item, name: event.target.value } : item,
+                              ),
+                            },
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white hover:bg-slate-800 disabled:opacity-50"
+                  disabled={busy || naming.rows.some((row) => row.mode === 'create' && !row.name.trim())}
+                  onClick={() => void confirmNaming()}
+                >
+                  Сохранить
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  onClick={() => {
+                    const leave = naming.leave;
+                    setNaming(null);
+                    if (leave) finishLeave(false);
+                  }}
+                >
+                  Остаться
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
       {leaveOpen &&
         createPortal(
           <div
@@ -1900,7 +2156,7 @@ export default function SettingsPage(props: Props) {
                     const run =
                       leaveKind === 'points'
                         ? pointsLeaveRef.current?.save() ?? Promise.resolve(false)
-                        : saveBoardSettings();
+                        : requestBoardSave(true);
                     void Promise.resolve(run)
                       .then((saved) => {
                         if (saved) finishLeave(true);
@@ -2689,7 +2945,7 @@ function ColumnGroupCard(props: {
             className="flex flex-col gap-0.5 rounded border-2 p-1"
             style={{
               borderColor: group.color || '#64748b',
-              backgroundImage: `linear-gradient(to right, ${hexTint(group.color || '#64748b')} 0%, #fff 20%, #fff 100%)`,
+              backgroundImage: `linear-gradient(to right, ${hexTint(group.color || '#64748b')} 0%, ${hexTint(group.color || '#64748b')} 65%, #fff 90%)`,
             }}
           >
             <div data-group-header className="flex items-center gap-1">

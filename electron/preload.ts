@@ -46,6 +46,8 @@ export type ElectronApi = {
     prefs: Record<string, { hidden: number[]; shown: number[] }>,
   ) => Promise<Record<string, { hidden: number[]; shown: number[] }>>;
   getRightTool: () => Promise<'summary' | 'drafts' | 'off' | null>;
+  getBoardLibrary: () => Promise<import('../shared/boardLibrary').BoardLibrary>;
+  saveBoardLibrary: (value: import('../shared/boardLibrary').BoardLibrary) => Promise<import('../shared/boardLibrary').BoardLibrary>;
   getStoryPointPalette: () => Promise<{ colors: StoryPointColors; copy: StoryPointCopy }>;
   saveStoryPointPalette: (value: {
     colors: StoryPointColors;
@@ -289,6 +291,8 @@ const api: ElectronApi = {
   getBoardRowPrefs: () => ipcRenderer.invoke('boardRows:get'),
   saveBoardRowPrefs: (prefs) => ipcRenderer.invoke('boardRows:save', prefs),
   getRightTool: () => ipcRenderer.invoke('rightTool:get'),
+  getBoardLibrary: () => ipcRenderer.invoke('settings:getBoardLibrary'),
+  saveBoardLibrary: (value) => ipcRenderer.invoke('settings:saveBoardLibrary', value),
   getStoryPointPalette: () => ipcRenderer.invoke('settings:getStoryPointPalette'),
   saveStoryPointPalette: (value) => ipcRenderer.invoke('settings:saveStoryPointPalette', value),
   getCloseToTray: () => ipcRenderer.invoke('app:getCloseToTray'),
