@@ -18,3 +18,4 @@ Included changes since last build:
 - fix(settings): title the template badges as a structure and palette pair
 - fix(settings): label the template control and mark an unmatched pair
 - fix(board): show the selected template in the status bar
+- fix(board): hide structure and palette when they share the template name

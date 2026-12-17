@@ -264,6 +264,7 @@ export function templateCaption(library: BoardLibrary, templateId: string, layou
   if (template && TEMPLATES.some((item) => item.id === template.id)) return name;
   const structure = structureCatalog(library).find((item) => item.id === layoutId)?.name || '';
   const palette = paletteCatalog(library).find((item) => item.id === paletteId)?.name || '';
+  if (structure === name && palette === name) return name;
   const detail = [structure, palette].filter(Boolean).join(', ');
   return detail ? `${name} (${detail})` : name;
 }
