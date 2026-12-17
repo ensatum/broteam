@@ -12,3 +12,4 @@ Included changes since last build:
 - docs(settings): shorten the settings section of the readme
 - docs(settings): describe boards as search and column layout
 - feat(settings): pick a template from badges in its menu
+- fix(settings): confirm before deleting the selected template

@@ -199,10 +199,14 @@ function CatalogMenu(props: {
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const [editingId, setEditingId] = useState('');
   const [editingValue, setEditingValue] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const width = props.side === 'both' ? 560 : props.side === 'palette' ? 300 : 240;
   useMenu(open, rootRef, menuRef, () => setOpen(false));
+  useEffect(() => {
+    if (!open) setConfirmDelete(false);
+  }, [open]);
   const column = (side: 'structure' | 'palette') => (
     <CatalogColumn
       title={side === 'structure' ? 'Структура' : 'Палитра'}
@@ -253,43 +257,68 @@ function CatalogMenu(props: {
             style={{ top: pos.top, left: pos.left, width }}
           >
             {props.side === 'both' && props.templates && props.templates.length > 0 && (
-              <div className="flex flex-wrap gap-1 border-b border-slate-200 px-2 py-2">
-                {props.templates.map((template) => {
-                  const selected = template.id === props.activeTemplateId;
-                  return (
-                    <span
-                      key={template.id}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
-                        selected
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-300 bg-white text-slate-700'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        className="max-w-[9rem] truncate"
-                        onClick={() => {
-                          props.onPickTemplate?.(template.id);
-                          setOpen(false);
-                        }}
-                      >
-                        {template.name}
-                      </button>
-                      {!template.protected && (
+              <div className="border-b border-slate-200 px-2 py-2">
+                <div className="flex items-start gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap gap-1">
+                    {props.templates.map((template) => {
+                      const selected = template.id === props.activeTemplateId;
+                      return (
                         <button
+                          key={template.id}
                           type="button"
-                          title="Удалить"
-                          className={`inline-flex h-4 w-4 items-center justify-center rounded-full ${
-                            selected ? 'text-white/80 hover:bg-white/15' : 'text-slate-400 hover:bg-slate-100 hover:text-red-600'
+                          className={`max-w-[9rem] truncate rounded-full border px-2 py-0.5 text-xs ${
+                            selected
+                              ? 'border-slate-900 bg-slate-900 text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
-                          onClick={() => props.onDelete(template.id)}
+                          onClick={() => {
+                            setConfirmDelete(false);
+                            props.onPickTemplate?.(template.id);
+                            setOpen(false);
+                          }}
                         >
-                          <TrashIcon className="h-3 w-3" />
+                          {template.name}
                         </button>
-                      )}
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    title="Удалить шаблон"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-600 hover:bg-red-50 disabled:opacity-30"
+                    disabled={
+                      !props.activeTemplateId ||
+                      props.templates.some((template) => template.id === props.activeTemplateId && template.protected)
+                    }
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <TrashIcon className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {confirmDelete && props.activeTemplateId && (
+                  <div className="mt-2 flex items-center gap-2 text-xs text-slate-700">
+                    <span className="min-w-0 flex-1 truncate">
+                      Удалить «{props.templates.find((template) => template.id === props.activeTemplateId)?.name}»?
                     </span>
-                  );
-                })}
+                    <button
+                      type="button"
+                      className="shrink-0 font-medium text-red-600 hover:text-red-700"
+                      onClick={() => {
+                        props.onDelete(props.activeTemplateId || '');
+                        setConfirmDelete(false);
+                      }}
+                    >
+                      Удалить
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 text-slate-500 hover:text-slate-700"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex">
