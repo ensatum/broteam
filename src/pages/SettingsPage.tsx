@@ -14,6 +14,14 @@ import type {
 import type { AppUpdateProgress } from '@shared/appUpdate';
 import { freshBoardColumns } from '@shared/boardColumns';
 import {
+  BOARD_PALETTES,
+  BOARD_TEMPLATES,
+  applyBoardPalette,
+  applyBoardTemplate,
+  type BoardPalette,
+  type BoardTemplate,
+} from '@shared/boardPresets';
+import {
   applyBoardDrop,
   boardDragOrigin,
   coalesceColumns,
@@ -1485,6 +1493,7 @@ export default function SettingsPage(props: Props) {
                       По умолчанию отмечены все. Снятый тип убирает его статусы из колонок.
                     </p>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -1508,6 +1517,22 @@ export default function SettingsPage(props: Props) {
                     <PlusCircleIcon className="h-4 w-4" />
                     Добавить группу
                   </button>
+                  <BoardPresetMenu
+                    disabled={busy}
+                    onTemplate={(template) => {
+                      const applied = applyBoardTemplate(boardColumns, board.id, template, () => {
+                        const id = nextGroupId.current;
+                        nextGroupId.current -= 1;
+                        return id;
+                      });
+                      stageBoardLayout(board.id, applied.columns, applied.groups);
+                    }}
+                    onPalette={(palette) => {
+                      const applied = applyBoardPalette(boardColumns, boardGroups, palette);
+                      stageBoardLayout(board.id, applied.columns, applied.groups);
+                    }}
+                  />
+                  </div>
                   <div
                     ref={(node) => {
                       if (node) listNodes.current.set(board.id, node);
@@ -1747,6 +1772,92 @@ export default function SettingsPage(props: Props) {
                 </button>
               </div>
             </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function BoardPresetMenu(props: {
+  disabled: boolean;
+  onTemplate: (template: BoardTemplate) => void;
+  onPalette: (palette: BoardPalette) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  function toggle() {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (rect) {
+      const menuH = 360;
+      const menuW = 196;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top = spaceBelow < menuH && rect.top > menuH ? rect.top - menuH - 4 : rect.bottom + 4;
+      setPos({ top, left: Math.min(rect.left, window.innerWidth - menuW - 8) });
+    }
+    setOpen((value) => !value);
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        disabled={props.disabled}
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        Шаблон
+        <ChevronDownIcon className="h-3.5 w-3.5 text-slate-500" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="fixed z-[10050] w-48 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
+            style={{ top: pos.top, left: pos.left }}
+          >
+            <div className="px-2 py-1 text-[11px] font-medium text-slate-400">Шаблоны</div>
+            {BOARD_TEMPLATES.map((template) => (
+              <button
+                key={template.id}
+                type="button"
+                className="block w-full px-2 py-1 text-left text-sm text-slate-800 hover:bg-slate-50"
+                onClick={() => {
+                  props.onTemplate(template);
+                  setOpen(false);
+                }}
+              >
+                {template.name}
+              </button>
+            ))}
+            <div className="mt-1 border-t border-slate-100 px-2 py-1 text-[11px] font-medium text-slate-400">Палитры</div>
+            {BOARD_PALETTES.map((palette) => (
+              <button
+                key={palette.id}
+                type="button"
+                className="block w-full px-2 py-1 text-left text-sm text-slate-800 hover:bg-slate-50"
+                onClick={() => {
+                  props.onPalette(palette);
+                  setOpen(false);
+                }}
+              >
+                {palette.name}
+              </button>
+            ))}
           </div>,
           document.body,
         )}
