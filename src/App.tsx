@@ -874,7 +874,7 @@ export default function App() {
           )}
         </span>
         {onBoardPage && boardHeader.template ? (
-          <span className="max-w-[24rem] truncate text-center normal-nums text-slate-600" title={boardHeader.template}>
+          <span className="max-w-[24rem] truncate text-center normal-nums text-slate-600" title="Шаблон доски (структура, палитра)">
             {boardHeader.template}
           </span>
         ) : (
