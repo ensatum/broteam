@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   BoardColumnConfig,
@@ -157,7 +157,15 @@ export default function SettingsPage(props: Props) {
   } | null>(null);
   const [boardTabDrag, setBoardTabDrag] = useState<{ id: number; label: string } | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveKind, setLeaveKind] = useState<'boards' | 'points'>('boards');
+  const [leaveBusy, setLeaveBusy] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const leaveResolve = useRef<((ok: boolean) => void) | null>(null);
+  const pointsLeaveRef = useRef<{
+    dirty: () => boolean;
+    save: () => Promise<boolean>;
+    reset: () => void;
+  } | null>(null);
   const boardsDirtyRef = useRef(false);
   const askLeaveRef = useRef<() => Promise<boolean>>(async () => true);
   const [userQuery, setUserQuery] = useState('');
@@ -991,14 +999,25 @@ export default function SettingsPage(props: Props) {
   }
 
   function askLeaveBoards(): Promise<boolean> {
-    if (sectionRef.current !== 'boards' || !boardsDirtyRef.current) return Promise.resolve(true);
+    const where = sectionRef.current;
+    const boards = where === 'boards' && boardsDirtyRef.current;
+    const points = where === 'points' && Boolean(pointsLeaveRef.current?.dirty());
+    if (!boards && !points) return Promise.resolve(true);
     if (leaveResolve.current) return Promise.resolve(false);
+    setLeaveKind(boards ? 'boards' : 'points');
+    setLeaveError(null);
     return new Promise((resolve) => {
       leaveResolve.current = resolve;
       setLeaveOpen(true);
     });
   }
   askLeaveRef.current = askLeaveBoards;
+  const bindPointsLeave = useCallback(
+    (api: { dirty: () => boolean; save: () => Promise<boolean>; reset: () => void } | null) => {
+      pointsLeaveRef.current = api;
+    },
+    [],
+  );
 
   useEffect(() => {
     props.onLeaveReady?.(() => askLeaveRef.current());
@@ -1791,7 +1810,7 @@ export default function SettingsPage(props: Props) {
       </>
       )}
 
-      {section === 'points' && <StoryPointSettings />}
+      {section === 'points' && <StoryPointSettings bind={bindPointsLeave} />}
 
       {section === 'backup' && (
       <>
@@ -1861,29 +1880,46 @@ export default function SettingsPage(props: Props) {
               aria-modal="true"
               className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-4 shadow-xl"
             >
-              <p className="text-sm text-slate-800">Несохранённые настройки досок сбросятся.</p>
-              {notice?.tone === 'err' && notice.block === 'boards' && (
+              <p className="text-sm text-slate-800">
+                {leaveKind === 'points'
+                  ? 'Несохранённые Story Points сбросятся.'
+                  : 'Несохранённые настройки досок сбросятся.'}
+              </p>
+              {leaveError && <p className="mt-2 text-sm text-red-700">{leaveError}</p>}
+              {leaveKind === 'boards' && notice?.tone === 'err' && notice.block === 'boards' && (
                 <p className="mt-2 text-sm text-red-700">{notice.text}</p>
               )}
               <div className="mt-4 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50"
-                  disabled={busy}
+                  className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white hover:bg-slate-800 disabled:opacity-50"
+                  disabled={busy || leaveBusy}
                   onClick={() => {
-                    void saveBoardSettings().then((saved) => {
-                      if (saved) finishLeave(true);
-                    });
+                    setLeaveBusy(true);
+                    setLeaveError(null);
+                    const run =
+                      leaveKind === 'points'
+                        ? pointsLeaveRef.current?.save() ?? Promise.resolve(false)
+                        : saveBoardSettings();
+                    void Promise.resolve(run)
+                      .then((saved) => {
+                        if (saved) finishLeave(true);
+                      })
+                      .catch((error: unknown) => {
+                        setLeaveError(error instanceof Error ? error.message : String(error));
+                      })
+                      .finally(() => setLeaveBusy(false));
                   }}
                 >
                   Сохранить
                 </button>
                 <button
                   type="button"
-                  className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
-                  disabled={busy}
+                  className="rounded-md bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
+                  disabled={busy || leaveBusy}
                   onClick={() => {
-                    resetBoardDrafts();
+                    if (leaveKind === 'points') pointsLeaveRef.current?.reset();
+                    else resetBoardDrafts();
                     finishLeave(true);
                   }}
                 >
@@ -1891,8 +1927,8 @@ export default function SettingsPage(props: Props) {
                 </button>
                 <button
                   type="button"
-                  className="rounded-md px-3 py-2 text-sm text-slate-600 disabled:opacity-50"
-                  disabled={busy}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  disabled={busy || leaveBusy}
                   onClick={() => finishLeave(false)}
                 >
                   Остаться
@@ -2238,7 +2274,9 @@ function BackupChecks(props: {
   );
 }
 
-function StoryPointSettings() {
+function StoryPointSettings(props: {
+  bind: (api: { dirty: () => boolean; save: () => Promise<boolean>; reset: () => void } | null) => void;
+}) {
   const saved = useStoryPointPalette();
   const save = useSaveStoryPointPalette();
   const [draft, setDraft] = useState(saved);
@@ -2267,6 +2305,27 @@ function StoryPointSettings() {
       copy: { ...prev.copy, [kind]: { ...prev.copy[kind], [mark]: text } },
     }));
   };
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    props.bind({
+      dirty: () => dirtyRef.current,
+      save: async () => {
+        const stored = await save(draftRef.current);
+        setDraft(stored);
+        baselineRef.current = stored;
+        setBaseline(stored);
+        return true;
+      },
+      reset: () => {
+        setDraft(baselineRef.current);
+        setEdit(null);
+      },
+    });
+    return () => props.bind(null);
+  }, [props.bind, save]);
   return (
     <SettingsSection title="Story Points">
       <div className="flex items-start justify-between gap-3">
@@ -2310,8 +2369,10 @@ function StoryPointSettings() {
           return (
             <div
               key={mark}
-              className={`rounded border bg-white text-sm shadow-[0_1px_3px_rgba(15,23,42,0.18)] ${
-                changed ? 'border-amber-400 bg-amber-50' : 'border-slate-300'
+              className={`rounded text-sm ${
+                changed
+                  ? 'border-2 border-amber-500 bg-amber-100 shadow-[0_0_0_3px_rgba(245,158,11,0.45)]'
+                  : 'border border-slate-300 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.18)]'
               }`}
             >
               <div className="flex items-center gap-2 px-2 py-1.5">
@@ -2336,6 +2397,11 @@ function StoryPointSettings() {
                   >
                     {brief || 'Кратко'}
                   </button>
+                )}
+                {changed && (
+                  <span className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                    Не сохранено
+                  </span>
                 )}
                 <button
                   type="button"

@@ -5,3 +5,4 @@ Included changes since last build:
 - feat(settings): show the palette and split layout from color
 - fix(settings): keep layout and palette when either one changes
 - feat(settings): fold every group from the board column row
+- fix(settings): ask before leaving unsaved story points
