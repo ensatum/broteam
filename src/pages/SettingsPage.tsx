@@ -794,10 +794,11 @@ export default function SettingsPage(props: Props) {
   ) {
     const paletteId = ids?.paletteId ?? board.paletteId;
     const palette = paletteById(libraryRef.current, paletteId);
-    let painted = { columns, groups };
+    const opened = groups.map((group) => ({ ...group, collapsed: false }));
+    let painted = { columns, groups: opened };
     if (palette) {
       const types = palette.id === 'statuses' ? statusTypes ?? (await window.api.listStatusTypes()) : undefined;
-      painted = applyPalette(columns, groups, palette, types);
+      painted = applyPalette(columns, opened, palette, types);
     }
     stageBoardLayout(board.id, painted.columns, painted.groups);
     if (ids?.templateId) {

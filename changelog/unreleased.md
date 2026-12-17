@@ -25,3 +25,4 @@ Included changes since last build:
 - fix(settings): select the template that was just named
 - fix(settings): open boards when boards are already added
 - fix(settings): fold board groups with the task list arrows
+- fix(settings): expand groups when a template or structure is chosen
