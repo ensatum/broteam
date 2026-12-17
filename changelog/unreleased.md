@@ -17,3 +17,4 @@ Included changes since last build:
 - fix(settings): keep the template when a group is only folded
 - fix(settings): title the template badges as a structure and palette pair
 - fix(settings): label the template control and mark an unmatched pair
+- fix(board): show the selected template in the status bar

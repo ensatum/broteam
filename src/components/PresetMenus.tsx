@@ -35,23 +35,18 @@ function MenuButton(props: {
   disabled?: boolean;
   open: boolean;
   label: string;
-  quiet?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      className={
-        props.quiet
-          ? 'inline-flex h-6 max-w-[11rem] items-center gap-1 rounded-md border border-slate-300 bg-white px-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50'
-          : 'inline-flex h-8 max-w-[12rem] items-center gap-1 rounded border border-slate-300 bg-white px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50'
-      }
+      className="inline-flex h-8 max-w-[12rem] items-center gap-1 rounded border border-slate-300 bg-white px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
       disabled={props.disabled}
       aria-expanded={props.open}
       onClick={props.onClick}
     >
       <span className="min-w-0 truncate">{props.label}</span>
-      <ChevronDownIcon className={props.quiet ? 'h-3 w-3 shrink-0 text-slate-500' : 'h-3.5 w-3.5 shrink-0 text-slate-500'} />
+      <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
     </button>
   );
 }
@@ -287,7 +282,12 @@ function CatalogMenu(props: {
                   </div>
                   <button
                     type="button"
-                    title="Удалить шаблон"
+                    title={
+                      props.activeTemplateId &&
+                      !props.templates.some((template) => template.id === props.activeTemplateId && template.protected)
+                        ? `Удалить шаблон «${props.templates.find((template) => template.id === props.activeTemplateId)?.name || ''}»`
+                        : undefined
+                    }
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-600 hover:bg-red-50 disabled:opacity-30"
                     disabled={
                       !props.activeTemplateId ||
@@ -329,68 +329,6 @@ function CatalogMenu(props: {
               {props.side === 'both' && <div className="w-px shrink-0 bg-slate-200" />}
               {props.side !== 'structure' && column('palette')}
             </div>
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
-}
-
-export function PaletteMenu(props: {
-  disabled?: boolean;
-  selectedId: string;
-  buttonLabel: string;
-  quiet?: boolean;
-  entries: CatalogEntry[];
-  onPick: (entry: { id: string }) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0 });
-  const rootRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useMenu(open, rootRef, menuRef, () => setOpen(false));
-  return (
-    <div ref={rootRef} className="relative">
-      <MenuButton
-        disabled={props.disabled}
-        open={open}
-        quiet={props.quiet}
-        label={props.buttonLabel}
-        onClick={() => {
-          setPos(menuPosition(rootRef.current, 280));
-          setOpen((value) => !value);
-        }}
-      />
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="fixed z-[10050] w-72 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
-            style={{ top: pos.top, left: pos.left }}
-          >
-            <div className="px-2 pt-1">
-              <div className="text-xs font-medium text-slate-800">Палитра</div>
-              <div className="text-[10px] text-slate-400">Цвета колонок и их маркеров</div>
-            </div>
-            {props.entries.map((entry) => {
-              const selected = entry.id === props.selectedId;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className={`group flex w-full items-center gap-2 px-2 py-1 text-left text-sm ${
-                    selected ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-800 hover:bg-slate-50'
-                  }`}
-                  onClick={() => {
-                    props.onPick({ id: entry.id });
-                    setOpen(false);
-                  }}
-                >
-                  <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                  <PaletteMarks colors={entry.bars} shown={selected} />
-                </button>
-              );
-            })}
           </div>,
           document.body,
         )}

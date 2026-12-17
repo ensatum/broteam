@@ -78,6 +78,7 @@ export default function App() {
     open: 0,
     done: 0,
     total: 0,
+    template: '',
   });
   const [matrix, setMatrix] = useState<BoardMatrix | null>(null);
   const [loading, setLoading] = useState(false);
@@ -807,7 +808,7 @@ export default function App() {
         )}
         </Suspense>
       </main>
-      <footer className="flex h-6 shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-3 text-[11px] tabular-nums text-slate-500">
+      <footer className="grid h-6 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 text-[11px] tabular-nums text-slate-500">
         <span className="inline-flex items-center gap-1">
           <InstantTip text="Обнулить счётчики запросов" place="top">
             <button
@@ -872,7 +873,14 @@ export default function App() {
             </div>
           )}
         </span>
-        <span className="flex items-center gap-3">
+        {onBoardPage && boardHeader.template ? (
+          <span className="max-w-[24rem] truncate text-center normal-nums text-slate-600" title={boardHeader.template}>
+            {boardHeader.template}
+          </span>
+        ) : (
+          <span />
+        )}
+        <span className="flex items-center justify-end gap-3">
           <span className="inline-flex items-center gap-1">
             <InstantTip
               text="Удалить задачи, сводки и заметки. Доски, колонки, алиасы и цвета останутся."

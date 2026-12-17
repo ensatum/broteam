@@ -11,9 +11,7 @@ import type {
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
-import { applyPalette } from '@shared/boardPresets';
-import { emptyBoardLibrary, paletteById, paletteCatalog } from '@shared/boardLibrary';
-import { PaletteMenu } from '../components/PresetMenus';
+import { emptyBoardLibrary, templateCaption } from '@shared/boardLibrary';
 import { developerToneHex, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
 import {
   EMPTY_LOAD_METER,
@@ -562,6 +560,7 @@ export type BoardHeaderModel = {
   open: number;
   done: number;
   total: number;
+  template: string;
 };
 
 export type CellSelection = {
@@ -1779,8 +1778,6 @@ export default function BoardPage(props: Props) {
     .filter((group) => group.boardLocalId === props.activeBoardId)
     .slice()
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
-  const activeBoard = props.boards.find((board) => board.id === props.activeBoardId);
-  const paletteName = paletteCatalog(boardLibrary).find((palette) => palette.id === activeBoard?.paletteId)?.name || '';
   const columnSlot = props.activeBoardId == null ? undefined : columnPrefs[String(props.activeBoardId)];
   const autoSkipColumns = new Set(
     props.activeBoardId == null ? [] : columnAutoSkip[String(props.activeBoardId)] || [],
@@ -1924,6 +1921,9 @@ export default function BoardPage(props: Props) {
   const headerBoard = props.boards.find((board) => board.id === props.activeBoardId) ?? null;
   const headerBoardLabel = ((headerBoard?.alias || '').trim() || headerBoard?.name || '').trim();
   const headerBoardUrl = headerBoard ? trackerBoardUrl(headerBoard.trackerBoardId) : '';
+  const templateText = headerBoard
+    ? templateCaption(boardLibrary, headerBoard.templateId || '', headerBoard.layoutId || '', headerBoard.paletteId || '')
+    : '';
   const boardTotals = useMemo(() => {
     try {
       return boardStatusTotals(sourceMatrix, doneStatusKeys, finalKeys);
@@ -1942,6 +1942,7 @@ export default function BoardPage(props: Props) {
         open: 0,
         done: 0,
         total: 0,
+        template: templateText,
       });
       return;
     }
@@ -1953,6 +1954,7 @@ export default function BoardPage(props: Props) {
       open: boardTotals.open,
       done: boardTotals.done,
       total: boardTotals.total,
+      template: templateText,
     });
   }, [
     sourceMatrix,
@@ -1962,6 +1964,7 @@ export default function BoardPage(props: Props) {
     sprintHeader.extra,
     activeSprints,
     boardTotals,
+    templateText,
     props.onHeaderChange,
   ]);
 
@@ -2944,58 +2947,6 @@ export default function BoardPage(props: Props) {
     );
     props.onGroupsChange(saved.groups);
     props.onColumnsChange(saved.columns);
-  }
-
-  async function paintPalette(paletteId: string) {
-    const boardId = props.activeBoardId;
-    const palette = paletteById(boardLibrary, paletteId);
-    if (readOnly || boardId == null || !palette) return;
-    const boardColumns = props.columns.filter((column) => column.boardLocalId === boardId);
-    const statusTypes = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
-    const painted = applyPalette(
-      boardColumns,
-      props.groups.filter((group) => group.boardLocalId === boardId),
-      palette,
-      statusTypes,
-    );
-    const colorByKey = new Map(painted.columns.map((column) => [column.statusKey, column.color]));
-    const groupColor = new Map(painted.groups.map((group) => [group.id, group.color]));
-    const drafts = props.groups
-      .filter((group) => group.boardLocalId === boardId)
-      .map((group) => ({
-        id: group.id,
-        name: group.name,
-        color: groupColor.get(group.id) || group.color,
-        sortOrder: group.sortOrder,
-        collapsed: group.collapsed,
-        statusKeys: boardColumns.filter((column) => column.groupId === group.id).map((column) => column.statusKey),
-      }));
-    const saved = await window.api.saveColumnGroups(
-      boardId,
-      drafts,
-      boardColumns.map((column) => column.statusKey),
-    );
-    const recolored = saved.columns.map((column) => {
-      if (column.boardLocalId !== boardId) return column;
-      const color = colorByKey.get(column.statusKey);
-      return color ? { ...column, color } : column;
-    });
-    const stored = await window.api.replaceColumns(recolored);
-    props.onGroupsChange(saved.groups);
-    props.onColumnsChange(stored);
-    if (sourceMatrix) {
-      props.onMatrixChange({
-        ...sourceMatrix,
-        columns: sourceMatrix.columns.map((column) => {
-          const color = colorByKey.get(column.statusKey);
-          return color ? { ...column, color } : column;
-        }),
-      });
-    }
-    const storedBoards = await window.api.replaceSavedBoards(
-      props.boards.map((board) => (board.id === boardId ? { ...board, paletteId: palette.id } : board)),
-    );
-    props.onBoardsChange(storedBoards);
   }
 
   function reorderColumns(fromKey: string, toKey: string) {
@@ -4066,22 +4017,6 @@ export default function BoardPage(props: Props) {
                   }`}
                 >
                   {sprintMark}
-                </span>
-              )}
-              <span className="shrink-0 font-semibold text-slate-400">·</span>
-              {reorderMode && !readOnly ? (
-                <PaletteMenu
-                  selectedId={activeBoard?.paletteId || ''}
-                  buttonLabel={paletteName || 'без палитры'}
-                  quiet
-                  entries={paletteCatalog(boardLibrary)}
-                  onPick={(palette) => {
-                    void paintPalette(palette.id).catch((error) => props.onError(error instanceof Error ? error.message : String(error)));
-                  }}
-                />
-              ) : (
-                <span className={`shrink-0 font-medium ${paletteName ? 'text-slate-700' : 'text-slate-400'}`}>
-                  {paletteName || 'без палитры'}
                 </span>
               )}
             </div>

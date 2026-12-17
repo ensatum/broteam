@@ -258,6 +258,16 @@ export function templateById(library: BoardLibrary, id: string): LibraryTemplate
   return knownTemplates(library).find((item) => item.id === id) || null;
 }
 
+export function templateCaption(library: BoardLibrary, templateId: string, layoutId: string, paletteId: string): string {
+  const template = templateById(library, templateId);
+  const name = template?.name || '???';
+  if (template && TEMPLATES.some((item) => item.id === template.id)) return name;
+  const structure = structureCatalog(library).find((item) => item.id === layoutId)?.name || '';
+  const palette = paletteCatalog(library).find((item) => item.id === paletteId)?.name || '';
+  const detail = [structure, palette].filter(Boolean).join(', ');
+  return detail ? `${name} (${detail})` : name;
+}
+
 export function templateChoice(
   library: BoardLibrary,
   templateId: string,
