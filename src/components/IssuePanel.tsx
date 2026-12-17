@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { issueStatusName, sourceStatusesOf, viewColumns } from '@shared/boardColumns';
+import { columnForStatus, issueStatusName, sourceStatusesOf, viewColumns } from '@shared/boardColumns';
 import type { BoardColumnConfig, BoardMatrix, Developer, SavedBoard, TrackerIssue } from '@shared/types';
 import { resolvePersonDisplayName } from '@shared/personDisplay';
 import { issueRoleLabel, trackerUserRef, type IssueRole } from '@shared/rolePick';
@@ -27,6 +27,7 @@ import {
   RefreshIcon,
   BellOffIcon,
   CopyIcon,
+  ListIcon,
   CheckSquareIcon,
 } from './Icons';
 import IssuePeopleLines from './IssuePeopleLines';
@@ -530,6 +531,7 @@ export default function IssuePanel(props: Props) {
             <span className="text-[11px] font-semibold text-slate-900">{shownIssues.length}</span>
           </div>
           <CopyIssueKeysButton issues={shownIssues} />
+          <CopyStatusListButton issues={shownIssues} columns={viewedColumns} />
         </div>
         <div className="flex h-6 min-w-0 max-w-[10rem] items-center">
           <EpicFilter options={epicChoices} selected={epicKey} onSelect={setEpicKey} />
@@ -1076,6 +1078,16 @@ function compareIssueKeys(a: string, b: string): number {
   return left.number - right.number || a.localeCompare(b, 'en');
 }
 
+function headerCopyClass(copied: boolean, empty: boolean): string {
+  return `inline-flex h-6 w-6 items-center justify-center rounded ${
+    copied
+      ? 'text-emerald-600'
+      : empty
+        ? 'cursor-default text-slate-300'
+        : 'text-slate-500 hover:bg-slate-200 hover:text-slate-700'
+  }`;
+}
+
 function CopyIssueKeysButton(props: { issues: readonly { key: string }[] }) {
   const [copied, flash] = useCopiedFlash(1000);
   const empty = props.issues.length === 0;
@@ -1084,13 +1096,7 @@ function CopyIssueKeysButton(props: { issues: readonly { key: string }[] }) {
       <button
         type="button"
         disabled={empty}
-        className={`inline-flex h-6 w-6 items-center justify-center rounded ${
-          copied
-            ? 'text-emerald-600'
-            : empty
-              ? 'cursor-default text-slate-300'
-              : 'text-slate-500 hover:bg-slate-200 hover:text-slate-700'
-        }`}
+        className={headerCopyClass(copied, empty)}
         onClick={() => {
           if (empty) return;
           const line = props.issues
@@ -1104,6 +1110,76 @@ function CopyIssueKeysButton(props: { issues: readonly { key: string }[] }) {
         }}
       >
         {copied ? <CheckSquareIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
+      </button>
+    </InstantTip>
+  );
+}
+
+function statusHeading(name: string): string {
+  return name.trim().toLocaleUpperCase('ru');
+}
+
+function statusListClipboard(
+  issues: readonly TrackerIssue[],
+  columns: BoardColumnConfig[],
+): { plain: string; html: string } {
+  const rankOf = new Map<string, number>();
+  let nextRank = 0;
+  for (const column of columns) {
+    for (const status of sourceStatusesOf(column)) {
+      if (!rankOf.has(status.key)) rankOf.set(status.key, nextRank++);
+    }
+  }
+  const groups = new Map<string, { rank: number; lines: TrackerIssue[] }>();
+  let unknownRank = nextRank;
+  for (const issue of issues) {
+    const label = statusHeading(issueStatusName(issue, columnForStatus(columns, issue.statusKey)));
+    const known = rankOf.get(issue.statusKey);
+    const group = groups.get(label);
+    if (!group) {
+      groups.set(label, { rank: known ?? unknownRank++, lines: [issue] });
+      continue;
+    }
+    if (known != null && known < group.rank) group.rank = known;
+    group.lines.push(issue);
+  }
+  const ordered = [...groups.entries()].sort(
+    (left, right) => left[1].rank - right[1].rank || left[0].localeCompare(right[0], 'ru'),
+  );
+  const plain = ordered
+    .map(([label, group]) =>
+      [`${label}:`, ...group.lines.map((issue) => `${issue.key}: ${issue.summary}`)].join('\n'),
+    )
+    .join('\n\n');
+  const html = ordered
+    .map(([label, group]) =>
+      [
+        `${escapeHtml(label)}:`,
+        ...group.lines.map((issue) => linkedIssueHtml(issue.key, issue.url, issue.summary)),
+      ].join('<br>'),
+    )
+    .join('<br><br>');
+  return { plain, html };
+}
+
+function CopyStatusListButton(props: { issues: readonly TrackerIssue[]; columns: BoardColumnConfig[] }) {
+  const [copied, flash] = useCopiedFlash(1000);
+  const empty = props.issues.length === 0;
+  return (
+    <InstantTip text="Скопировать список по статусам" className="inline-flex shrink-0">
+      <button
+        type="button"
+        disabled={empty}
+        className={headerCopyClass(copied, empty)}
+        onClick={() => {
+          if (empty) return;
+          const { plain, html } = statusListClipboard(props.issues, props.columns);
+          void copyRichText(plain, html).then((ok) => {
+            if (ok) flash();
+          });
+        }}
+      >
+        {copied ? <CheckSquareIcon className="h-3.5 w-3.5" /> : <ListIcon className="h-3.5 w-3.5" />}
       </button>
     </InstantTip>
   );
@@ -1130,9 +1206,15 @@ export function CopyIssueButton(props: { issueKey: string; url: string; summary:
   );
 }
 
-async function copyIssueLink(issueKey: string, url: string, summary: string): Promise<boolean> {
-  const plain = `${issueKey}: ${summary}`;
-  const html = `<a href="${url.replace(/"/g, '&quot;')}">${escapeHtml(issueKey)}</a>: ${escapeHtml(summary)}`;
+function escapeAttr(value: string): string {
+  return escapeHtml(value).replace(/"/g, '&quot;');
+}
+
+function linkedIssueHtml(issueKey: string, url: string, summary: string): string {
+  return `<a href="${escapeAttr(url)}">${escapeHtml(issueKey)}</a>: ${escapeHtml(summary)}`;
+}
+
+async function copyRichText(plain: string, html: string): Promise<boolean> {
   try {
     await navigator.clipboard.write([
       new ClipboardItem({
@@ -1149,6 +1231,10 @@ async function copyIssueLink(issueKey: string, url: string, summary: string): Pr
       return false;
     }
   }
+}
+
+async function copyIssueLink(issueKey: string, url: string, summary: string): Promise<boolean> {
+  return copyRichText(`${issueKey}: ${summary}`, linkedIssueHtml(issueKey, url, summary));
 }
 
 function formatChangeAt(iso: string): string {
