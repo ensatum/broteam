@@ -1181,13 +1181,18 @@ export default function SettingsPage(props: Props) {
     try {
       const committed = commitNaming(
         libraryRef.current,
-        naming.rows.map((row) => ({
-          mode: row.mode,
-          name: row.name,
-          templateId: row.templateId,
-          columns: colDraft.filter((column) => column.boardLocalId === row.boardId),
-          groups: groupDraft.filter((group) => group.boardLocalId === row.boardId),
-        })),
+        naming.rows.map((row) => {
+          const board = boardsRef.current.find((item) => item.id === row.boardId);
+          return {
+            mode: row.mode,
+            name: row.name,
+            templateId: row.templateId,
+            layoutId: board?.layoutId || '',
+            paletteId: board?.paletteId || '',
+            columns: colDraft.filter((column) => column.boardLocalId === row.boardId),
+            groups: groupDraft.filter((group) => group.boardLocalId === row.boardId),
+          };
+        }),
       );
       const stored = await window.api.saveBoardLibrary(committed.library);
       setLibrary(stored);
@@ -1201,6 +1206,16 @@ export default function SettingsPage(props: Props) {
       setSavedBoards(nextBoards);
       const saved = await saveBoardSettings();
       if (!saved) return;
+      setTemplateLook((prev) => {
+        const next = { ...prev };
+        for (const row of naming.rows) {
+          next[row.boardId] = appearanceKey(
+            colDraft.filter((column) => column.boardLocalId === row.boardId),
+            groupDraft.filter((group) => group.boardLocalId === row.boardId),
+          );
+        }
+        return next;
+      });
       const leave = naming.leave;
       setNaming(null);
       if (leave) finishLeave(true);

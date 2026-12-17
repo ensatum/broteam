@@ -304,6 +304,8 @@ export function commitNaming(
     mode: 'update' | 'create';
     name: string;
     templateId: string;
+    layoutId: string;
+    paletteId: string;
     columns: BoardColumnConfig[];
     groups: ColumnGroup[];
   }>,
@@ -329,9 +331,16 @@ export function commitNaming(
       return;
     }
     const name = row.name.trim() || 'Шаблон';
+    const templateId = nextId('t', index);
+    const structureKnown = Boolean(row.layoutId) && (isProtectedId(row.layoutId) || next.structures.some((item) => item.id === row.layoutId));
+    const paletteKnown = Boolean(paletteById(next, row.paletteId));
+    if (structureKnown && paletteKnown) {
+      writeTemplate(next, templateId, name, row.layoutId, row.paletteId);
+      assigned.push({ templateId, layoutId: row.layoutId, paletteId: row.paletteId });
+      return;
+    }
     const structureId = nextId('s', index);
     const paletteId = nextId('p', index);
-    const templateId = nextId('t', index);
     writeStructure(next, structureId, name, groups);
     writePalette(next, paletteId, name, colors);
     writeTemplate(next, templateId, name, structureId, paletteId);

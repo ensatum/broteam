@@ -22,3 +22,4 @@ Included changes since last build:
 - fix(board): explain the template line in the status bar
 - fix(settings): keep preset templates, structures, and palettes unchanged
 - fix(settings): save a chosen template without asking for a new name
+- fix(settings): select the template that was just named
