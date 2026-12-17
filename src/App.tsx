@@ -8,7 +8,7 @@ import type {
   SavedBoard,
   TrackerConnection,
 } from '@shared/types';
-import { DEFAULT_BOARD, DEFAULT_CONNECTION } from '@shared/types';
+import { DEFAULT_BOARD, DEFAULT_CONNECTION, boardTabChrome } from '@shared/types';
 import { isCrossQueueIssue } from '@shared/issueSearch';
 import type { BoardHeaderModel } from './pages/BoardPage';
 import { MenuIcon, RefreshIcon, ToggleLeftIcon, ToggleRightIcon, TrashIcon } from './components/Icons';
@@ -110,6 +110,10 @@ export default function App() {
     Array<{ issueKey: string; boardLocalId: number; text: string; at: string; seen: boolean }>
   >([]);
   const boardSwitch = useRef(0);
+  const settingsLeave = useRef<(() => Promise<boolean>) | null>(null);
+  const bindSettingsLeave = useCallback((guard: (() => Promise<boolean>) | null) => {
+    settingsLeave.current = guard;
+  }, []);
   const refreshLock = useRef(false);
   const summarySaveLock = useRef(false);
 
@@ -446,16 +450,24 @@ export default function App() {
   }
 
   const onBoardPage = tab === 'board';
+  const boardTabs = useMemo(
+    () =>
+      boards
+        .filter((item) => item.enabled)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+    [boards],
+  );
 
   function paintBoardBadge(id: number) {
     document.querySelectorAll<HTMLElement>('[data-board-badge]').forEach((el) => {
+      if (el.classList.contains('bro-board-progress')) return;
       const on = el.dataset.boardBadge === String(id);
-      el.classList.toggle('border-black', on);
-      el.classList.toggle('bg-black', on);
-      el.classList.toggle('text-white', on);
+      const board = boards.find((item) => String(item.id) === el.dataset.boardBadge);
+      const chrome = boardTabChrome(board?.color, on);
+      el.style.borderColor = chrome.borderColor;
+      el.style.backgroundColor = chrome.backgroundColor;
+      el.style.color = chrome.color;
       el.classList.toggle('font-semibold', on);
-      el.classList.toggle('border-slate-300', !on);
-      el.classList.toggle('text-slate-600', !on);
     });
   }
 
@@ -513,18 +525,28 @@ export default function App() {
     })();
   };
 
-  const trayNav = useRef({ boards, changes, switchBoard, boardHasOpenChange });
-  trayNav.current = { boards, changes, switchBoard, boardHasOpenChange };
+  const trayNav = useRef({ boards, changes, switchBoard, boardHasOpenChange, leaveSettings: async () => true });
+  trayNav.current = {
+    boards,
+    changes,
+    switchBoard,
+    boardHasOpenChange,
+    leaveSettings: () => (settingsLeave.current ? settingsLeave.current() : Promise.resolve(true)),
+  };
   useEffect(() => {
     return window.api.onTrayShow(() => {
-      const nav = trayNav.current;
-      const target = [...nav.boards]
-        .filter((board) => board.enabled)
-        .sort((a, b) => a.sortOrder - b.sortOrder)
-        .find((board) => nav.boardHasOpenChange(board.id));
-      setTab('board');
-      if (target) nav.switchBoard(target.id);
-      setTrayCue((prev) => ({ tick: prev.tick + 1, boardId: target?.id ?? null, bell: target != null }));
+      void (async () => {
+        const nav = trayNav.current;
+        const ok = await nav.leaveSettings();
+        if (!ok) return;
+        const target = [...nav.boards]
+          .filter((board) => board.enabled)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .find((board) => nav.boardHasOpenChange(board.id));
+        setTab('board');
+        if (target) nav.switchBoard(target.id);
+        setTrayCue((prev) => ({ tick: prev.tick + 1, boardId: target?.id ?? null, bell: target != null }));
+      })();
     });
   }, []);
 
@@ -574,16 +596,25 @@ export default function App() {
                       type="button"
                       className="block w-full cursor-pointer px-3 py-1.5 text-left text-sm font-normal text-slate-800 hover:bg-slate-100"
                       onClick={() => {
-                        if (id === 'board') {
-                          goLiveBoard();
-                          return;
-                        }
-                        if (id === 'settings') {
-                          setSettingsSection('app');
-                          setEditExit((value) => value + 1);
-                        }
-                        setTab(id);
-                        setMenuOpen(false);
+                        void (async () => {
+                          if (settingsLeave.current) {
+                            const ok = await settingsLeave.current();
+                            if (!ok) {
+                              setMenuOpen(false);
+                              return;
+                            }
+                          }
+                          if (id === 'board') {
+                            goLiveBoard();
+                            return;
+                          }
+                          if (id === 'settings') {
+                            setSettingsSection('app');
+                            setEditExit((value) => value + 1);
+                          }
+                          setTab(id);
+                          setMenuOpen(false);
+                        })();
                       }}
                     >
                       {label}
@@ -594,23 +625,23 @@ export default function App() {
             )}
           </div>
           {onBoardPage ? (
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-              {boards.filter((item) => item.enabled).map((item) => {
+            <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+              {boardTabs.map((item) => {
                 const active = item.id === (shownBoardId ?? activeBoardId);
                 const refreshing = refreshingBoardId === item.id;
                 const badgeClass = refreshing
                   ? 'bro-board-progress font-semibold text-white'
                   : active
-                    ? 'border border-black bg-black font-semibold text-white'
-                    : 'border border-slate-300 text-slate-600 hover:bg-slate-100';
+                    ? 'font-semibold'
+                    : '';
                 const changed = boardHasOpenChange(item.id);
                 return (
                   <button
                     key={item.id}
                     type="button"
                     data-board-badge={item.id}
-                    className={`relative inline-flex h-7 shrink-0 items-center rounded-none border-l-[3px] py-1 pl-2 pr-3.5 text-sm ${badgeClass}`}
-                    style={{ borderLeftColor: item.color || (active ? '#000000' : '#cbd5e1') }}
+                    className={`relative inline-flex h-7 shrink-0 items-center rounded-sm border-2 px-2.5 text-sm ${badgeClass}`}
+                    style={refreshing ? undefined : boardTabChrome(item.color, active)}
                     onClick={() => switchBoard(item.id)}
                   >
                     {(item.alias || '').trim() || item.name}
@@ -690,7 +721,7 @@ export default function App() {
           <BoardShell />
         ) : tab === 'metrics' ? (
           <MetricsPage
-            boards={boards.filter((item) => item.enabled)}
+            boards={boardTabs}
             initialBoardId={shownBoardId ?? activeBoardId}
             liveMatrix={matrix}
             refreshingBoardId={refreshingBoardId}
@@ -730,13 +761,13 @@ export default function App() {
               saveWorkSchedule(value.schedule);
             }}
             initialSection={settingsSection}
+            onLeaveReady={bindSettingsLeave}
           />
         ) : (
           <BoardPage
             matrix={activeMatrix}
             readOnly={false}
             snapshotDate={null}
-            columnHeadersNoWrap={board.columnHeadersNoWrap}
             setupKind={setupKind}
             onRefresh={() => void refreshBoard()}
             onRefreshBoard={() => void refreshCurrentBoard()}

@@ -23,7 +23,7 @@ import {
   type ColumnSection,
 } from '@shared/columnGroups';
 import { excludedTypeKeys, typeIsExcluded } from '@shared/issueTypeFilter';
-import { DEFAULT_GITHUB, DEVELOPER_TONE_PRESETS, PARTICIPANT_ROLES, hexTint, normalizeDeveloperTone, trackerBoardUrl } from '@shared/types';
+import { DEFAULT_GITHUB, DEVELOPER_TONE_PRESETS, PARTICIPANT_ROLES, boardTabChrome, hexTint, normalizeDeveloperTone, trackerBoardUrl } from '@shared/types';
 import { sessionLog } from '../sessionLog';
 import ColorField from '../components/ColorField';
 import { ActivityIcon, ArrowDownIcon, ArrowRightIcon, BellOffIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, MoveIcon, PlusCircleIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon } from '../components/Icons';
@@ -55,6 +55,31 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'backup', label: 'Импорт / экспорт' },
 ];
 
+function boardTabIndexAt(row: HTMLElement, x: number, y: number): number {
+  const nodes = row.querySelectorAll<HTMLElement>('[data-board-tab]');
+  let best = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  nodes.forEach((node, index) => {
+    const rect = node.getBoundingClientRect();
+    const dx = x - (rect.left + rect.width / 2);
+    const dy = y - (rect.top + rect.height / 2);
+    const dist = dx * dx + dy * dy;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = index;
+    }
+  });
+  return best;
+}
+
+function orderBoards(list: SavedBoard[], from: number, to: number): SavedBoard[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const next = list.slice();
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next.map((board, index) => ({ ...board, sortOrder: index }));
+}
+
 const BACKUP_OPTIONS: Array<[keyof BackupChoice, string]> = [
   ['settings', 'Настройки'],
   ['tasks', 'Задачи'],
@@ -84,6 +109,7 @@ type Props = {
   workSchedule: WorkSchedule;
   onScheduleSave: (value: { minutes: number; autoSaveTime: string; schedule: WorkSchedule }) => void;
   initialSection?: SettingsTab;
+  onLeaveReady?: (guard: (() => Promise<boolean>) | null) => void;
 };
 
 export default function SettingsPage(props: Props) {
@@ -100,7 +126,17 @@ export default function SettingsPage(props: Props) {
   const dragReady = useRef(false);
   const dragStop = useRef<(() => void) | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => () => dragStop.current?.(), []);
+  const boardTabRow = useRef<HTMLDivElement>(null);
+  const tabGhostRef = useRef<HTMLDivElement>(null);
+  const tabGhostPos = useRef({ x: 0, y: 0 });
+  const tabDragStop = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      dragStop.current?.();
+      tabDragStop.current?.();
+    },
+    [],
+  );
   const [columnDrag, setColumnDrag] = useState<{
     boardId: number;
     drag: BoardDrag;
@@ -109,6 +145,11 @@ export default function SettingsPage(props: Props) {
     x: number;
     y: number;
   } | null>(null);
+  const [boardTabDrag, setBoardTabDrag] = useState<{ id: number; label: string } | null>(null);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const leaveResolve = useRef<((ok: boolean) => void) | null>(null);
+  const boardsDirtyRef = useRef(false);
+  const askLeaveRef = useRef<() => Promise<boolean>>(async () => true);
   const [userQuery, setUserQuery] = useState('');
   const [userResults, setUserResults] = useState<TrackerUser[]>([]);
   const [savedBoards, setSavedBoards] = useState<SavedBoard[]>(props.boards);
@@ -633,6 +674,11 @@ export default function SettingsPage(props: Props) {
   useLayoutEffect(() => {
     dragReady.current = columnDrag != null;
   }, [columnDrag]);
+  useLayoutEffect(() => {
+    if (!boardTabDrag || !tabGhostRef.current) return;
+    const { x, y } = tabGhostPos.current;
+    tabGhostRef.current.style.transform = `translate(${x + 14}px, ${y + 12}px)`;
+  }, [boardTabDrag, savedBoards]);
 
   function beginColumnGrip(
     event: ReactPointerEvent<HTMLElement>,
@@ -694,6 +740,50 @@ export default function SettingsPage(props: Props) {
     window.addEventListener('pointercancel', finish);
   }
 
+  function beginBoardTabDrag(event: ReactPointerEvent<HTMLButtonElement>, boardId: number, label: string) {
+    if (event.button !== 0 || busy) return;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let started = false;
+    const placeGhost = (x: number, y: number) => {
+      tabGhostPos.current = { x, y };
+      if (tabGhostRef.current) {
+        tabGhostRef.current.style.transform = `translate(${x + 14}px, ${y + 12}px)`;
+      }
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      tabDragStop.current = null;
+      if (started) setBoardTabDrag(null);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+        started = true;
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+        placeGhost(ev.clientX, ev.clientY);
+        setBoardTabDrag({ id: boardId, label });
+        return;
+      }
+      placeGhost(ev.clientX, ev.clientY);
+      const row = boardTabRow.current;
+      if (!row) return;
+      const target = boardTabIndexAt(row, ev.clientX, ev.clientY);
+      setSavedBoards((prev) => orderBoards(prev, prev.findIndex((board) => board.id === boardId), target));
+    };
+    tabDragStop.current = finish;
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }
+
   async function saveBoardGroups(boardId: number, nextBoardColumns: BoardColumnConfig[], nextGroups: ColumnGroup[]) {
     const saved = await window.api.saveColumnGroups(
       boardId,
@@ -712,10 +802,13 @@ export default function SettingsPage(props: Props) {
     return saved;
   }
 
-  async function saveBoardSettings() {
+  async function saveBoardSettings(): Promise<boolean> {
     setBusy(true);
     try {
-      const savedBoardsNow = await window.api.replaceSavedBoards(savedBoards);
+      const orderedBoards = savedBoards.map((board, index) =>
+        board.sortOrder === index ? board : { ...board, sortOrder: index },
+      );
+      const savedBoardsNow = await window.api.replaceSavedBoards(orderedBoards);
       setSavedBoards(savedBoardsNow);
       props.onBoardsChange(savedBoardsNow);
       const active =
@@ -781,8 +874,10 @@ export default function SettingsPage(props: Props) {
       setColDraft(savedCols);
       setGroupDraft(stagedGroups);
       publishOk('boards', 'Настройки доски сохранены');
+      return true;
     } catch (e) {
       publishErr('boards', e);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -792,7 +887,6 @@ export default function SettingsPage(props: Props) {
   const githubDirty = githubDraft.remote !== githubSaved.remote || githubDraft.branch !== githubSaved.branch;
   const developersDirty = JSON.stringify(devDraft) !== JSON.stringify(props.developers);
   const boardsDirty =
-    Boolean(boardDraft.columnHeadersNoWrap) !== Boolean(props.board.columnHeadersNoWrap) ||
     JSON.stringify(colDraft) !== JSON.stringify(props.columns) ||
     JSON.stringify(savedBoards.map((board) => ({
       id: board.id,
@@ -807,6 +901,44 @@ export default function SettingsPage(props: Props) {
         issueTypeFilter: board.issueTypeFilter || '',
       }))) ||
     JSON.stringify(groupDraft) !== JSON.stringify(props.groups);
+  boardsDirtyRef.current = boardsDirty;
+
+  function resetBoardDrafts() {
+    setBoardDraft(props.board);
+    setColDraft(props.columns);
+    setGroupDraft(props.groups);
+    setSavedBoards(props.boards);
+  }
+
+  function finishLeave(ok: boolean) {
+    const resolve = leaveResolve.current;
+    leaveResolve.current = null;
+    setLeaveOpen(false);
+    resolve?.(ok);
+  }
+
+  function askLeaveBoards(): Promise<boolean> {
+    if (sectionRef.current !== 'boards' || !boardsDirtyRef.current) return Promise.resolve(true);
+    if (leaveResolve.current) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      leaveResolve.current = resolve;
+      setLeaveOpen(true);
+    });
+  }
+  askLeaveRef.current = askLeaveBoards;
+
+  useEffect(() => {
+    props.onLeaveReady?.(() => askLeaveRef.current());
+    return () => props.onLeaveReady?.(null);
+  }, [props.onLeaveReady]);
+  useEffect(() => {
+    if (!leaveOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') finishLeave(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [leaveOpen]);
 
   return (
     <div className="flex w-full items-start gap-6">
@@ -820,7 +952,12 @@ export default function SettingsPage(props: Props) {
                 ? 'bg-sky-600 font-semibold text-white'
                 : 'text-slate-700 hover:bg-slate-100'
             }`}
-            onClick={() => setSection(item.id)}
+            onClick={() => {
+              if (item.id === section) return;
+              void askLeaveBoards().then((ok) => {
+                if (ok) setSection(item.id);
+              });
+            }}
           >
             {item.label}
           </button>
@@ -1135,6 +1272,17 @@ export default function SettingsPage(props: Props) {
           </div>,
           document.body,
         )}
+      {boardTabDrag &&
+        createPortal(
+          <div
+            ref={tabGhostRef}
+            className="pointer-events-none fixed left-0 top-0 z-[10060] rounded-sm border-2 px-2.5 py-1 text-sm font-semibold shadow-lg"
+            style={boardTabChrome(savedBoards.find((board) => board.id === boardTabDrag.id)?.color, true)}
+          >
+            {boardTabDrag.label}
+          </div>,
+          document.body,
+        )}
       <SchedulePanel
         autoSaveTime={props.autoSaveTime}
         minutes={props.autoRefreshMinutes}
@@ -1191,31 +1339,26 @@ export default function SettingsPage(props: Props) {
           )}
         </div>
 
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            checked={Boolean(boardDraft.columnHeadersNoWrap)}
-            onChange={(e) =>
-              setBoardDraft({ ...boardDraft, columnHeadersNoWrap: e.target.checked })
-            }
-          />
-          Не переносить заголовки колонок в таблице на новую строку
-        </label>
-
         {savedBoards.length > 0 && (
-          <div className="flex flex-wrap gap-1 border-b border-slate-200">
+          <div ref={boardTabRow} className="flex flex-wrap gap-1.5">
             {savedBoards.map((board) => {
               const selected = board.id === boardTab;
               const label = (board.alias || '').trim() || board.name;
+              const dragging = boardTabDrag?.id === board.id;
               return (
                 <button
                   key={board.id}
                   type="button"
-                  className={`border-b-2 px-3 py-1.5 text-sm ${
-                    selected
-                      ? 'border-slate-900 font-medium text-slate-900'
-                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  data-board-tab=""
+                  className={`inline-flex h-8 shrink-0 items-center rounded-sm border-2 px-2.5 text-sm ${
+                    selected ? 'font-semibold' : ''
                   }`}
+                  style={{
+                    ...boardTabChrome(board.color, selected),
+                    cursor: boardTabDrag ? 'grabbing' : 'grab',
+                    opacity: dragging ? 0.45 : 1,
+                  }}
+                  onPointerDown={(event) => beginBoardTabDrag(event, board.id, label)}
                   onClick={() => setBoardTab(board.id)}
                 >
                   {label}
@@ -1490,12 +1633,7 @@ export default function SettingsPage(props: Props) {
           busy={busy}
           label="Сохранить доски"
           onSave={() => void saveBoardSettings()}
-          onCancel={() => {
-            setBoardDraft(props.board);
-            setColDraft(props.columns);
-            setGroupDraft(props.groups);
-            setSavedBoards(props.boards);
-          }}
+          onCancel={resetBoardDrafts}
         />
       </SettingsSection>
       </>
@@ -1558,6 +1696,60 @@ export default function SettingsPage(props: Props) {
       </>
       )}
       </div>
+      {leaveOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[10070] flex items-center justify-center bg-slate-900/40 p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) finishLeave(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-4 shadow-xl"
+            >
+              <p className="text-sm text-slate-800">Несохранённые настройки досок сбросятся.</p>
+              {notice?.tone === 'err' && notice.block === 'boards' && (
+                <p className="mt-2 text-sm text-red-700">{notice.text}</p>
+              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => {
+                    void saveBoardSettings().then((saved) => {
+                      if (saved) finishLeave(true);
+                    });
+                  }}
+                >
+                  Сохранить
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => {
+                    resetBoardDrafts();
+                    finishLeave(true);
+                  }}
+                >
+                  Сбросить
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md px-3 py-2 text-sm text-slate-600 disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => finishLeave(false)}
+                >
+                  Остаться
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

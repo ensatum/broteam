@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type UIEvent } from 'react';
-import type { BoardMatrix, SavedBoard } from '@shared/types';
+import { boardTabChrome, type BoardMatrix, type SavedBoard } from '@shared/types';
 import { formatDays } from '@shared/columnMeta';
 import { localTodayIso } from '@shared/loadMeter';
 import {
@@ -178,17 +178,17 @@ export default function MetricsPage(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-white">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {props.boards.map((item) => {
             const active = item.id === boardId;
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`inline-flex h-7 shrink-0 items-center border border-l-[3px] py-1 pl-2 pr-3 text-sm ${
-                  active ? 'border-black bg-black font-semibold text-white' : 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                className={`inline-flex h-7 shrink-0 items-center rounded-sm border-2 px-2.5 text-sm ${
+                  active ? 'font-semibold' : ''
                 }`}
-                style={{ borderLeftColor: item.color || (active ? '#000000' : '#cbd5e1') }}
+                style={boardTabChrome(item.color, active)}
                 onClick={() => pickBoard(item.id)}
               >
                 {(item.alias || '').trim() || item.name}

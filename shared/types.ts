@@ -111,7 +111,7 @@ export type BoardConfig = {
   sprintIds: number[];
   /** @deprecated unused — QA list is derived from board issues */
   qaFilterNames: string[];
-  /** Keep table column headers on a single line (no wrap) */
+  /** Stored with the board. Column headers always stay on one line. */
   columnHeadersNoWrap: boolean;
 };
 
@@ -388,6 +388,21 @@ export function hexTint(hex: string, alpha = 0.1): string {
   const g = (n >> 8) & 0xff;
   const b = n & 0xff;
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** Board tab fill. Empty or invalid color falls back to the neutral swatch. */
+export function boardTabChrome(color: string | null | undefined, active: boolean): {
+  borderColor: string;
+  backgroundColor: string;
+  color: string;
+} {
+  const raw = (color || '').trim();
+  const accent = /^#([0-9a-f]{6})$/i.test(raw) ? raw : '#64748b';
+  return {
+    borderColor: accent,
+    backgroundColor: hexTint(accent, active ? 0.42 : 0.16),
+    color: '#0f172a',
+  };
 }
 
 export function darkenHex(hex: string, factor = 0.2): string {

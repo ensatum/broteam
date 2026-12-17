@@ -522,7 +522,6 @@ type Props = {
   matrix: BoardMatrix | null;
   readOnly: boolean;
   snapshotDate?: string | null;
-  columnHeadersNoWrap?: boolean;
   setupKind: 'integration' | 'boards' | null;
   onRefresh: () => void;
   onRefreshBoard: () => void;
