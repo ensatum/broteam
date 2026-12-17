@@ -508,10 +508,18 @@ export class TrackerClient {
 
   private async loadStatusTypes(): Promise<Map<string, string>> {
     if (this.statusTypes) return this.statusTypes;
-    const list = await this.request<Array<{ key?: string; type?: string | null }>>('/v2/statuses');
     const types = new Map<string, string>();
-    for (const status of list) {
-      if (status.key && status.type) types.set(status.key, status.type);
+    for (let page = 1; page <= 20; page += 1) {
+      const list = await this.request<Array<{ key?: string; type?: string | null }>>('/v2/statuses', {
+        query: { perPage: 100, page },
+      });
+      let added = 0;
+      for (const status of list) {
+        if (!status.key || !status.type) continue;
+        if (!types.has(status.key)) added += 1;
+        types.set(status.key, status.type);
+      }
+      if (list.length < 100 || added === 0) break;
     }
     this.statusTypes = types;
     return types;

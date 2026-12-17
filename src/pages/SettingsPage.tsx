@@ -19,6 +19,7 @@ import {
   applyBoardPalette,
   applyBoardTemplate,
   applyFlatOrder,
+  applyPalette,
   applyStatusGroups,
 } from '@shared/boardPresets';
 import { LayoutMenu, PaletteMenu } from '../components/PresetMenus';
@@ -510,6 +511,7 @@ export default function SettingsPage(props: Props) {
           enabled: true,
           sortOrder: savedBoards.length,
           paletteId: '',
+          layoutId: '',
         },
       ]);
       setSavedBoards(next);
@@ -695,7 +697,7 @@ export default function SettingsPage(props: Props) {
       if (firstLoad && boardsForPalette.some((board) => board.id === localId)) {
         const storedBoards = await window.api.replaceSavedBoards(
           boardsForPalette.map((board) =>
-            board.id === localId ? { ...board, paletteId: DEFAULT_PALETTE_ID } : board,
+            board.id === localId ? { ...board, paletteId: DEFAULT_PALETTE_ID, layoutId: 'statuses' } : board,
           ),
         );
         setSavedBoards(storedBoards);
@@ -716,6 +718,23 @@ export default function SettingsPage(props: Props) {
   function stageBoardLayout(boardId: number, nextBoardColumns: BoardColumnConfig[], nextGroups: ColumnGroup[]) {
     setColDraft((prev) => [...prev.filter((column) => column.boardLocalId !== boardId), ...nextBoardColumns]);
     setGroupDraft((prev) => [...prev.filter((group) => group.boardLocalId !== boardId), ...nextGroups]);
+  }
+
+  async function stageLaidOut(
+    board: SavedBoard,
+    columns: BoardColumnConfig[],
+    groups: ColumnGroup[],
+    layoutId: string,
+    statusTypes?: Record<string, string>,
+  ) {
+    const palette = BOARD_PALETTES.find((item) => item.id === board.paletteId);
+    let painted = { columns, groups };
+    if (palette) {
+      const types = palette.id === 'statuses' ? statusTypes ?? (await window.api.listStatusTypes()) : undefined;
+      painted = applyPalette(columns, groups, palette, types);
+    }
+    stageBoardLayout(board.id, painted.columns, painted.groups);
+    setSavedBoards((prev) => prev.map((item) => (item.id === board.id ? { ...item, layoutId } : item)));
   }
   const stageLayoutRef = useRef(stageBoardLayout);
   stageLayoutRef.current = stageBoardLayout;
@@ -944,6 +963,7 @@ export default function SettingsPage(props: Props) {
         color: board.color || '',
         issueTypeFilter: board.issueTypeFilter || '',
         paletteId: board.paletteId || '',
+        layoutId: board.layoutId || '',
       }))) !==
       JSON.stringify(props.boards.map((board) => ({
         id: board.id,
@@ -951,6 +971,7 @@ export default function SettingsPage(props: Props) {
         color: board.color || '',
         issueTypeFilter: board.issueTypeFilter || '',
         paletteId: board.paletteId || '',
+        layoutId: board.layoutId || '',
       }))) ||
     JSON.stringify(groupDraft) !== JSON.stringify(props.groups);
   boardsDirtyRef.current = boardsDirty;
@@ -1571,10 +1592,18 @@ export default function SettingsPage(props: Props) {
                   </button>
                   <LayoutMenu
                     disabled={busy}
+                    selectedId={board.layoutId || ''}
                     onPick={(pick) => {
+                      const allocate = () => {
+                        const id = nextGroupId.current;
+                        nextGroupId.current -= 1;
+                        return id;
+                      };
                       if (pick.kind === 'flat') {
                         const applied = applyFlatOrder(boardColumns);
-                        stageBoardLayout(board.id, applied.columns, applied.groups);
+                        void stageLaidOut(board, applied.columns, applied.groups, 'flat').catch((error) =>
+                          publishErr('boards', error),
+                        );
                         return;
                       }
                       if (pick.kind === 'statuses') {
@@ -1582,23 +1611,17 @@ export default function SettingsPage(props: Props) {
                         void window.api
                           .listStatusTypes()
                           .then((types) => {
-                            const applied = applyStatusGroups(boardColumns, board.id, types, () => {
-                              const id = nextGroupId.current;
-                              nextGroupId.current -= 1;
-                              return id;
-                            });
-                            stageBoardLayout(board.id, applied.columns, applied.groups);
+                            const applied = applyStatusGroups(boardColumns, board.id, types, allocate);
+                            return stageLaidOut(board, applied.columns, applied.groups, 'statuses', types);
                           })
                           .catch((error) => publishErr('boards', error))
                           .finally(() => setBusy(false));
                         return;
                       }
-                      const applied = applyBoardTemplate(boardColumns, board.id, pick.template, () => {
-                        const id = nextGroupId.current;
-                        nextGroupId.current -= 1;
-                        return id;
-                      });
-                      stageBoardLayout(board.id, applied.columns, applied.groups);
+                      const applied = applyBoardTemplate(boardColumns, board.id, pick.template, allocate);
+                      void stageLaidOut(board, applied.columns, applied.groups, pick.template.id).catch((error) =>
+                        publishErr('boards', error),
+                      );
                     }}
                   />
                   <PaletteMenu
@@ -1606,11 +1629,17 @@ export default function SettingsPage(props: Props) {
                     selectedId={board.paletteId || ''}
                     buttonLabel="Палитра"
                     onPick={(palette) => {
-                      const applied = applyBoardPalette(boardColumns, boardGroups, palette);
-                      stageBoardLayout(board.id, applied.columns, applied.groups);
-                      setSavedBoards((prev) =>
-                        prev.map((item) => (item.id === board.id ? { ...item, paletteId: palette.id } : item)),
-                      );
+                      setBusy(true);
+                      void (async () => {
+                        const types = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
+                        const applied = applyPalette(boardColumns, boardGroups, palette, types);
+                        stageBoardLayout(board.id, applied.columns, applied.groups);
+                        setSavedBoards((prev) =>
+                          prev.map((item) => (item.id === board.id ? { ...item, paletteId: palette.id } : item)),
+                        );
+                      })()
+                        .catch((error) => publishErr('boards', error))
+                        .finally(() => setBusy(false));
                     }}
                   />
                   </div>

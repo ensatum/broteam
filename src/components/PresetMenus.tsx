@@ -65,18 +65,19 @@ function MenuButton(props: {
   );
 }
 
-export function LayoutMenu(props: { disabled?: boolean; onPick: (pick: LayoutPick) => void }) {
+export function LayoutMenu(props: { disabled?: boolean; selectedId: string; onPick: (pick: LayoutPick) => void }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const current = LAYOUTS.find((layout) => layout.id === props.selectedId);
   useMenu(open, rootRef, menuRef, () => setOpen(false));
   return (
     <div ref={rootRef} className="relative">
       <MenuButton
         disabled={props.disabled}
         open={open}
-        label="Компоновка"
+        label={current?.name || 'Компоновка'}
         onClick={() => {
           setPos(menuPosition(rootRef.current, 180));
           setOpen((value) => !value);
@@ -89,19 +90,24 @@ export function LayoutMenu(props: { disabled?: boolean; onPick: (pick: LayoutPic
             className="fixed z-[10050] w-44 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
             style={{ top: pos.top, left: pos.left }}
           >
-            {LAYOUTS.map((layout) => (
-              <button
-                key={layout.id}
-                type="button"
-                className="block w-full px-2 py-1 text-left text-sm text-slate-800 hover:bg-slate-50"
-                onClick={() => {
-                  props.onPick(layout.pick);
-                  setOpen(false);
-                }}
-              >
-                {layout.name}
-              </button>
-            ))}
+            {LAYOUTS.map((layout) => {
+              const selected = layout.id === props.selectedId;
+              return (
+                <button
+                  key={layout.id}
+                  type="button"
+                  className={`block w-full px-2 py-1 text-left text-sm ${
+                    selected ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-800 hover:bg-slate-50'
+                  }`}
+                  onClick={() => {
+                    props.onPick(layout.pick);
+                    setOpen(false);
+                  }}
+                >
+                  {layout.name}
+                </button>
+              );
+            })}
           </div>,
           document.body,
         )}

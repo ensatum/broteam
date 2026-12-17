@@ -214,7 +214,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
       step('#2a62d0', ['#3470dc', '#2a62d0', '#2154b4']),
       step('#d06a00', ['#e07810', '#d06a00', '#b45c00']),
       step('#2f8f42', ['#389e4c', '#2f8f42', '#267838']),
-      step('#5e6670', ['#6e7680', '#5e6670', '#4e565e']),
+      step('#9a3d48', ['#b1505b', '#9a3d48', '#7d303a']),
     ],
   },
 ];
@@ -222,6 +222,14 @@ export const BOARD_PALETTES: BoardPalette[] = [
 export const DEFAULT_PALETTE_ID = 'paints';
 
 const STATUS_ORDER = ['new', 'inProgress', 'paused', 'done', 'cancelled'] as const;
+
+const STATUS_INDEX: Record<(typeof STATUS_ORDER)[number], number> = {
+  new: 0,
+  inProgress: 1,
+  paused: 2,
+  done: 3,
+  cancelled: 4,
+};
 
 const STATUS_GROUP: Record<(typeof STATUS_ORDER)[number], { name: string; collapsed: boolean }> = {
   new: { name: 'Начальный', collapsed: true },
@@ -412,4 +420,70 @@ function statusTypeOf(column: BoardColumnConfig, statusTypes: Record<string, str
     }
   }
   return best;
+}
+
+export function applyPalette(
+  boardColumns: BoardColumnConfig[],
+  boardGroups: ColumnGroup[],
+  palette: BoardPalette,
+  statusTypes?: Record<string, string>,
+): { columns: BoardColumnConfig[]; groups: ColumnGroup[] } {
+  if (palette.id !== 'statuses' || !statusTypes) return applyBoardPalette(boardColumns, boardGroups, palette);
+  const members = new Map<number | null, BoardColumnConfig[]>();
+  for (const column of boardColumns) {
+    const list = members.get(column.groupId) || [];
+    list.push(column);
+    members.set(column.groupId, list);
+  }
+  const columnColor = new Map<string, string>();
+  const groupColor = new Map<number, string>();
+  for (const [groupId, columns] of members) {
+    const typed = columns.map((column) => ({ column, type: statusTypeOf(column, statusTypes) }));
+    const totals = new Map<string, number>();
+    for (const item of typed) {
+      if (!item.type) continue;
+      totals.set(item.type, (totals.get(item.type) || 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    let majority: (typeof STATUS_ORDER)[number] | null = null;
+    let majorityCount = 0;
+    for (const type of STATUS_ORDER) {
+      const count = totals.get(type) || 0;
+      if (count > majorityCount) {
+        majority = type;
+        majorityCount = count;
+      }
+    }
+    for (const item of typed) {
+      if (!item.type) continue;
+      const index = seen.get(item.type) || 0;
+      seen.set(item.type, index + 1);
+      columnColor.set(item.column.statusKey, statusShade(palette, item.type, index, totals.get(item.type) || 1));
+    }
+    if (groupId != null && majority) {
+      const tone = palette.steps[STATUS_INDEX[majority]];
+      if (tone) groupColor.set(groupId, tone.group);
+    }
+  }
+  return {
+    columns: boardColumns.map((column) => {
+      const color = columnColor.get(column.statusKey);
+      return color ? { ...column, color } : column;
+    }),
+    groups: boardGroups.map((group) => {
+      const color = groupColor.get(group.id);
+      return color ? { ...group, color } : group;
+    }),
+  };
+}
+
+function statusShade(
+  palette: BoardPalette,
+  type: (typeof STATUS_ORDER)[number],
+  index: number,
+  count: number,
+): string {
+  const tone = palette.steps[STATUS_INDEX[type]];
+  const shades = tone?.columns.length ? tone.columns : [tone?.group || '#64748b'];
+  return shades[sample(index, count, shades.length)] || shades[0];
 }

@@ -11,7 +11,7 @@ import type {
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
-import { BOARD_PALETTES, applyBoardPalette } from '@shared/boardPresets';
+import { BOARD_PALETTES, applyPalette } from '@shared/boardPresets';
 import { PaletteMenu } from '../components/PresetMenus';
 import { developerToneHex, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
 import {
@@ -2946,10 +2946,12 @@ export default function BoardPage(props: Props) {
     const palette = BOARD_PALETTES.find((item) => item.id === paletteId);
     if (readOnly || boardId == null || !palette) return;
     const boardColumns = props.columns.filter((column) => column.boardLocalId === boardId);
-    const painted = applyBoardPalette(
+    const statusTypes = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
+    const painted = applyPalette(
       boardColumns,
       props.groups.filter((group) => group.boardLocalId === boardId),
       palette,
+      statusTypes,
     );
     const colorByKey = new Map(painted.columns.map((column) => [column.statusKey, column.color]));
     const groupColor = new Map(painted.groups.map((group) => [group.id, group.color]));
