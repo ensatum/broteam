@@ -119,8 +119,14 @@ function parseTemplate(value: unknown): LibraryTemplate[] {
   return [{ id, name, structureId, paletteId }];
 }
 
+const PROTECTED_IDS = new Set<string>([
+  ...STRUCTURES.map((item) => item.id),
+  ...PALETTE_ORDER,
+  ...TEMPLATES.map((item) => item.id),
+]);
+
 export function isProtectedId(id: string): boolean {
-  return id === 'statuses' || id === 'status';
+  return PROTECTED_IDS.has(id);
 }
 
 function labelOf(library: BoardLibrary, id: string, fallback: string): string {
@@ -146,7 +152,7 @@ export function structureCatalog(library: BoardLibrary): CatalogEntry[] {
     rows.push({
       id: item.id,
       name: labelOf(library, item.id, snap?.name || item.name),
-      protected: item.id === 'statuses',
+      protected: true,
       bars: [],
     });
   }
@@ -168,8 +174,8 @@ export function paletteCatalog(library: BoardLibrary): CatalogEntry[] {
     rows.push({
       id,
       name: labelOf(library, id, snap?.name || builtin.name),
-      protected: id === 'statuses',
-      bars: snap ? barsOf(snap.colors) : paletteSwatches(builtin),
+      protected: true,
+      bars: paletteSwatches(builtin),
     });
   }
   for (const snap of library.palettes) {
@@ -181,7 +187,7 @@ export function paletteCatalog(library: BoardLibrary): CatalogEntry[] {
 
 export function paletteById(library: BoardLibrary, id: string): BoardPalette | null {
   if (!id || library.hidden.includes(id)) return null;
-  if (id !== 'statuses') {
+  if (!isProtectedId(id)) {
     const snap = library.palettes.find((item) => item.id === id);
     if (snap) {
       return { id: snap.id, name: snap.name, steps: snap.colors.map((color) => ({ group: color, columns: [] })) };
@@ -284,7 +290,7 @@ export function templateChoice(
 }
 
 export function storedStructure(library: BoardLibrary, id: string): LibraryStructure | null {
-  if (!id || id === 'statuses' || library.hidden.includes(id)) return null;
+  if (!id || isProtectedId(id) || library.hidden.includes(id)) return null;
   return library.structures.find((item) => item.id === id) || null;
 }
 
@@ -308,6 +314,10 @@ export function commitNaming(
     const groups = structureSnapshot(row.columns, row.groups);
     const colors = colorsOf(row.columns, row.groups);
     const current = templateById(next, row.templateId);
+    if (row.mode === 'update' && current && isProtectedId(current.id)) {
+      assigned.push({ templateId: current.id, layoutId: current.structureId, paletteId: current.paletteId });
+      return;
+    }
     const update = row.mode === 'update' && current && !isProtectedId(current.id);
     if (update && current) {
       const structureId = isProtectedId(current.structureId) ? nextId('s', index) : current.structureId;

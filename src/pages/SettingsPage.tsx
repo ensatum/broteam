@@ -1145,7 +1145,7 @@ export default function SettingsPage(props: Props) {
       const savedGroups = props.groups.filter((group) => group.boardLocalId === board.id);
       if (appearanceKey(draftColumns, draftGroups) === appearanceKey(savedColumns, savedGroups)) return [];
       const template = templateById(libraryRef.current, board.templateId || '');
-      const canUpdate = Boolean(template && template.id !== 'status');
+      const canUpdate = Boolean(template && !isProtectedId(template.id));
       return [{
         boardId: board.id,
         title: board.alias || board.name,

@@ -20,3 +20,4 @@ Included changes since last build:
 - fix(board): show the selected template in the status bar
 - fix(board): hide structure and palette when they share the template name
 - fix(board): explain the template line in the status bar
+- fix(settings): keep preset templates, structures, and palettes unchanged
