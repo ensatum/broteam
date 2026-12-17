@@ -97,6 +97,8 @@ export type SavedBoard = {
   issueTypeFilter: string;
   enabled: boolean;
   sortOrder: number;
+  /** Id of the palette last applied. Empty means none was chosen. */
+  paletteId: string;
 };
 
 export function trackerBoardUrl(trackerBoardId: number): string {

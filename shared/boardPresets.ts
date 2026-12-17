@@ -48,7 +48,7 @@ function step(groupColor: string, columns: string[]): BoardPalette['steps'][numb
 export const BOARD_TEMPLATES: BoardTemplate[] = [
   {
     id: 'ai',
-    name: 'Поток AI',
+    name: 'AI',
     sections: [
       group('Start', true, [slot(['Новая'], 'New'), slot(['Будем делать'], 'Open', 'development')]),
       group('Hold', true, [
@@ -80,7 +80,7 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
   },
   {
     id: 'scrum',
-    name: 'Scrum',
+    name: 'SCRUM',
     sections: [
       group('Start', false, [
         slot(['Новый'], 'Новый'),
@@ -144,8 +144,8 @@ export const BOARD_PALETTES: BoardPalette[] = [
     ],
   },
   {
-    id: 'scrum',
-    name: 'Scrum',
+    id: 'paints',
+    name: 'Краски',
     steps: [
       step('#ccb233', ['#e6e6c7', '#e0cb71']),
       step('#ff9257', ['#ff9257']),
@@ -177,7 +177,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
       step('#0b645e', ['#0d746e', '#0b645e', '#09544e']),
       step('#274fba', ['#2f5cd0', '#274fba', '#2144a0']),
       step('#6a3aa6', ['#7a45b8', '#6a3aa6', '#5c328f']),
-      step('#c8c8c8', ['#e2e2e2', '#d0d0d0', '#d0b8b8']),
+      step('#8aa0b4', ['#c5d2de', '#b3c4d4', '#9aafc2']),
     ],
   },
   {
@@ -190,7 +190,7 @@ export const BOARD_PALETTES: BoardPalette[] = [
       step('#0a4e60', ['#0e5c70', '#0a4e60', '#084252']),
       step('#1e3274', ['#2a4494', '#1e3274', '#18285e']),
       step('#5a3058', ['#6e3c6c', '#5a3058', '#4a2848']),
-      step('#c8c8c8', ['#e0e0e0', '#d0d0d0', '#d0b8b8']),
+      step('#7f97ad', ['#d5e0ea', '#b7c8d6', '#8fa6ba']),
     ],
   },
   {
@@ -203,10 +203,33 @@ export const BOARD_PALETTES: BoardPalette[] = [
       step('#0c544a', ['#127466', '#0c544a', '#0a463e']),
       step('#74421e', ['#8a4e24', '#74421e', '#623818']),
       step('#682c4a', ['#7a3458', '#682c4a', '#56243e']),
-      step('#c6c4be', ['#e2e0da', '#d0cec8', '#d0c0bc']),
+      step('#8aa0b0', ['#d0dbe4', '#b7c6d2', '#96adbc']),
+    ],
+  },
+  {
+    id: 'statuses',
+    name: 'Статусы',
+    steps: [
+      step('#b0b6bc', ['#d5d8dc', '#b0b6bc', '#9aa1a8']),
+      step('#2a62d0', ['#3470dc', '#2a62d0', '#2154b4']),
+      step('#d06a00', ['#e07810', '#d06a00', '#b45c00']),
+      step('#2f8f42', ['#389e4c', '#2f8f42', '#267838']),
+      step('#5e6670', ['#6e7680', '#5e6670', '#4e565e']),
     ],
   },
 ];
+
+export const DEFAULT_PALETTE_ID = 'paints';
+
+const STATUS_ORDER = ['new', 'inProgress', 'paused', 'done', 'cancelled'] as const;
+
+const STATUS_GROUP: Record<(typeof STATUS_ORDER)[number], { name: string; collapsed: boolean }> = {
+  new: { name: 'Начальный', collapsed: true },
+  inProgress: { name: 'В процессе', collapsed: false },
+  paused: { name: 'На паузе', collapsed: false },
+  done: { name: 'Завершен', collapsed: true },
+  cancelled: { name: 'Отменен', collapsed: true },
+};
 
 function norm(value: string): string {
   return value.trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ');
@@ -305,4 +328,88 @@ export function applyBoardPalette(
       return color ? { ...group, color } : group;
     }),
   };
+}
+
+export function paletteSwatches(palette: BoardPalette): string[] {
+  const size = palette.steps.length;
+  const count = Math.min(5, size);
+  const colors: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const tone = palette.steps[sample(index, count, size)];
+    const shades = tone.columns.length ? tone.columns : [tone.group];
+    colors.push(shades[Math.floor((shades.length - 1) / 2)] || tone.group);
+  }
+  return colors;
+}
+
+export function applyFlatOrder(boardColumns: BoardColumnConfig[]): {
+  columns: BoardColumnConfig[];
+  groups: ColumnGroup[];
+} {
+  const columns = [...boardColumns]
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+    .map((column, index) => ({ ...column, groupId: null, sortOrder: index }));
+  return { columns, groups: [] };
+}
+
+export function applyStatusGroups(
+  boardColumns: BoardColumnConfig[],
+  boardId: number,
+  statusTypes: Record<string, string>,
+  allocateGroupId: () => number,
+): { columns: BoardColumnConfig[]; groups: ColumnGroup[] } {
+  const buckets = new Map<string, BoardColumnConfig[]>();
+  const loose: BoardColumnConfig[] = [];
+  const ordered = [...boardColumns].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  for (const column of ordered) {
+    const type = statusTypeOf(column, statusTypes);
+    if (!type) {
+      loose.push(column);
+      continue;
+    }
+    const list = buckets.get(type) || [];
+    list.push(column);
+    buckets.set(type, list);
+  }
+  const groups: ColumnGroup[] = [];
+  const next: BoardColumnConfig[] = [];
+  for (const type of STATUS_ORDER) {
+    const members = buckets.get(type);
+    if (!members?.length) continue;
+    const meta = STATUS_GROUP[type];
+    const id = allocateGroupId();
+    groups.push({
+      id,
+      boardLocalId: boardId,
+      name: meta.name,
+      color: '#64748b',
+      sortOrder: groups.length,
+      collapsed: meta.collapsed,
+    });
+    for (const column of members) next.push({ ...column, groupId: id });
+  }
+  for (const column of loose) next.push({ ...column, groupId: null });
+  return {
+    columns: next.map((column, index) => ({ ...column, sortOrder: index })),
+    groups,
+  };
+}
+
+function statusTypeOf(column: BoardColumnConfig, statusTypes: Record<string, string>): (typeof STATUS_ORDER)[number] | null {
+  const counts = new Map<string, number>();
+  for (const status of column.sourceStatuses) {
+    const type = statusTypes[status.key];
+    if (!type || !STATUS_ORDER.includes(type as (typeof STATUS_ORDER)[number])) continue;
+    counts.set(type, (counts.get(type) || 0) + 1);
+  }
+  let best: (typeof STATUS_ORDER)[number] | null = null;
+  let bestCount = 0;
+  for (const type of STATUS_ORDER) {
+    const count = counts.get(type) || 0;
+    if (count > bestCount) {
+      best = type;
+      bestCount = count;
+    }
+  }
+  return best;
 }

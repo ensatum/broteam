@@ -15,12 +15,13 @@ import type { AppUpdateProgress } from '@shared/appUpdate';
 import { freshBoardColumns } from '@shared/boardColumns';
 import {
   BOARD_PALETTES,
-  BOARD_TEMPLATES,
+  DEFAULT_PALETTE_ID,
   applyBoardPalette,
   applyBoardTemplate,
-  type BoardPalette,
-  type BoardTemplate,
+  applyFlatOrder,
+  applyStatusGroups,
 } from '@shared/boardPresets';
+import { LayoutMenu, PaletteMenu } from '../components/PresetMenus';
 import {
   applyBoardDrop,
   boardDragOrigin,
@@ -508,6 +509,7 @@ export default function SettingsPage(props: Props) {
           issueTypeFilter: '',
           enabled: true,
           sortOrder: savedBoards.length,
+          paletteId: '',
         },
       ]);
       setSavedBoards(next);
@@ -524,7 +526,7 @@ export default function SettingsPage(props: Props) {
       setBoardSearch('');
       if (added) {
         setBoardTab(added.id);
-        await loadColumns(added.id, added.trackerBoardId, added.queueKey, added.issueTypeFilter);
+        await loadColumns(added.id, added.trackerBoardId, added.queueKey, added.issueTypeFilter, next);
       }
       publishOk('boards', `Добавлена доска ${board.name}#${board.id}`);
     } catch (e) {
@@ -575,6 +577,7 @@ export default function SettingsPage(props: Props) {
     trackerBoardId: number,
     queueKey: string,
     issueTypeFilter: string,
+    boardsForPalette: SavedBoard[] = savedBoards,
   ) {
     setBusy(true);
     props.onError(null);
@@ -657,11 +660,50 @@ export default function SettingsPage(props: Props) {
         publishOk('boards', `Колонки доски обновлены: ${ordered.length}`);
         return;
       }
+      const firstLoad = !savedForBoard.length && ordered.length > 0;
+      let saving = ordered;
+      let defaultGroups: ColumnGroup[] | null = null;
+      if (firstLoad) {
+        const paints = BOARD_PALETTES.find((palette) => palette.id === DEFAULT_PALETTE_ID);
+        try {
+          const types = await window.api.listStatusTypes();
+          const laid = applyStatusGroups(ordered, localId, types, () => {
+            const id = nextGroupId.current;
+            nextGroupId.current -= 1;
+            return id;
+          });
+          const painted = paints ? applyBoardPalette(laid.columns, laid.groups, paints) : laid;
+          saving = painted.columns;
+          defaultGroups = painted.groups;
+        } catch {
+          if (paints) saving = applyBoardPalette(ordered, [], paints).columns;
+        }
+      }
       const others = props.columns.filter((column) => column.boardLocalId !== localId);
-      const savedCols = await window.api.replaceColumns([...others, ...ordered]);
-      const overlay = withDraftEdits(savedCols);
+      const savedCols = await window.api.replaceColumns([
+        ...others,
+        ...saving.map((column) => ({ ...column, groupId: defaultGroups ? null : column.groupId })),
+      ]);
+      let finalColumns = savedCols;
+      if (defaultGroups?.length) {
+        const grouped = await saveBoardGroups(localId, saving, defaultGroups);
+        finalColumns = grouped.columns;
+        const mine = grouped.groups.filter((group) => group.boardLocalId === localId);
+        setGroupDraft((prev) => [...prev.filter((group) => group.boardLocalId !== localId), ...mine]);
+        props.onGroupsChange([...props.groups.filter((group) => group.boardLocalId !== localId), ...mine]);
+      }
+      if (firstLoad && boardsForPalette.some((board) => board.id === localId)) {
+        const storedBoards = await window.api.replaceSavedBoards(
+          boardsForPalette.map((board) =>
+            board.id === localId ? { ...board, paletteId: DEFAULT_PALETTE_ID } : board,
+          ),
+        );
+        setSavedBoards(storedBoards);
+        props.onBoardsChange(storedBoards);
+      }
+      const overlay = withDraftEdits(finalColumns);
       columnDraftHold.current = overlay;
-      props.onColumnsChange(savedCols);
+      props.onColumnsChange(finalColumns);
       setColDraft(overlay);
       publishOk('boards', `Колонки сохранены: ${ordered.length}`);
     } catch (e) {
@@ -898,15 +940,17 @@ export default function SettingsPage(props: Props) {
     JSON.stringify(colDraft) !== JSON.stringify(props.columns) ||
     JSON.stringify(savedBoards.map((board) => ({
       id: board.id,
-      alias: board.alias || '',
-      color: board.color || '',
-      issueTypeFilter: board.issueTypeFilter || '',
-    }))) !==
+        alias: board.alias || '',
+        color: board.color || '',
+        issueTypeFilter: board.issueTypeFilter || '',
+        paletteId: board.paletteId || '',
+      }))) !==
       JSON.stringify(props.boards.map((board) => ({
         id: board.id,
         alias: board.alias || '',
         color: board.color || '',
         issueTypeFilter: board.issueTypeFilter || '',
+        paletteId: board.paletteId || '',
       }))) ||
     JSON.stringify(groupDraft) !== JSON.stringify(props.groups);
   boardsDirtyRef.current = boardsDirty;
@@ -1525,19 +1569,48 @@ export default function SettingsPage(props: Props) {
                     <PlusCircleIcon className="h-4 w-4" />
                     Добавить группу
                   </button>
-                  <BoardPresetMenu
+                  <LayoutMenu
                     disabled={busy}
-                    onTemplate={(template) => {
-                      const applied = applyBoardTemplate(boardColumns, board.id, template, () => {
+                    onPick={(pick) => {
+                      if (pick.kind === 'flat') {
+                        const applied = applyFlatOrder(boardColumns);
+                        stageBoardLayout(board.id, applied.columns, applied.groups);
+                        return;
+                      }
+                      if (pick.kind === 'statuses') {
+                        setBusy(true);
+                        void window.api
+                          .listStatusTypes()
+                          .then((types) => {
+                            const applied = applyStatusGroups(boardColumns, board.id, types, () => {
+                              const id = nextGroupId.current;
+                              nextGroupId.current -= 1;
+                              return id;
+                            });
+                            stageBoardLayout(board.id, applied.columns, applied.groups);
+                          })
+                          .catch((error) => publishErr('boards', error))
+                          .finally(() => setBusy(false));
+                        return;
+                      }
+                      const applied = applyBoardTemplate(boardColumns, board.id, pick.template, () => {
                         const id = nextGroupId.current;
                         nextGroupId.current -= 1;
                         return id;
                       });
                       stageBoardLayout(board.id, applied.columns, applied.groups);
                     }}
-                    onPalette={(palette) => {
+                  />
+                  <PaletteMenu
+                    disabled={busy}
+                    selectedId={board.paletteId || ''}
+                    buttonLabel="Палитра"
+                    onPick={(palette) => {
                       const applied = applyBoardPalette(boardColumns, boardGroups, palette);
                       stageBoardLayout(board.id, applied.columns, applied.groups);
+                      setSavedBoards((prev) =>
+                        prev.map((item) => (item.id === board.id ? { ...item, paletteId: palette.id } : item)),
+                      );
                     }}
                   />
                   </div>
@@ -1781,92 +1854,6 @@ export default function SettingsPage(props: Props) {
                 </button>
               </div>
             </div>
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
-}
-
-function BoardPresetMenu(props: {
-  disabled: boolean;
-  onTemplate: (template: BoardTemplate) => void;
-  onPalette: (palette: BoardPalette) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0 });
-  const rootRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
-
-  function toggle() {
-    const rect = rootRef.current?.getBoundingClientRect();
-    if (rect) {
-      const menuH = 360;
-      const menuW = 196;
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const top = spaceBelow < menuH && rect.top > menuH ? rect.top - menuH - 4 : rect.bottom + 4;
-      setPos({ top, left: Math.min(rect.left, window.innerWidth - menuW - 8) });
-    }
-    setOpen((value) => !value);
-  }
-
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        disabled={props.disabled}
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        Шаблон
-        <ChevronDownIcon className="h-3.5 w-3.5 text-slate-500" />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="fixed z-[10050] w-48 rounded-md border border-slate-200 bg-white py-1 shadow-lg"
-            style={{ top: pos.top, left: pos.left }}
-          >
-            <div className="px-2 py-1 text-[11px] font-medium text-slate-400">Шаблоны</div>
-            {BOARD_TEMPLATES.map((template) => (
-              <button
-                key={template.id}
-                type="button"
-                className="block w-full px-2 py-1 text-left text-sm text-slate-800 hover:bg-slate-50"
-                onClick={() => {
-                  props.onTemplate(template);
-                  setOpen(false);
-                }}
-              >
-                {template.name}
-              </button>
-            ))}
-            <div className="mt-1 border-t border-slate-100 px-2 py-1 text-[11px] font-medium text-slate-400">Палитры</div>
-            {BOARD_PALETTES.map((palette) => (
-              <button
-                key={palette.id}
-                type="button"
-                className="block w-full px-2 py-1 text-left text-sm text-slate-800 hover:bg-slate-50"
-                onClick={() => {
-                  props.onPalette(palette);
-                  setOpen(false);
-                }}
-              >
-                {palette.name}
-              </button>
-            ))}
           </div>,
           document.body,
         )}

@@ -11,6 +11,8 @@ import type {
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
+import { BOARD_PALETTES, applyBoardPalette } from '@shared/boardPresets';
+import { PaletteMenu } from '../components/PresetMenus';
 import { developerToneHex, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
 import {
   EMPTY_LOAD_METER,
@@ -538,6 +540,7 @@ type Props = {
   participants: Developer[];
   columns: BoardColumnConfig[];
   boards: SavedBoard[];
+  onBoardsChange: (boards: SavedBoard[]) => void;
   activeBoardId: number | null;
   onActiveBoard: (id: number) => void;
   onHeaderChange: (header: BoardHeaderModel) => void;
@@ -1758,7 +1761,12 @@ export default function BoardPage(props: Props) {
       .map((column) => {
         const saved = byKey.get(column.statusKey) || byColumn.get(column.columnId);
         if (!saved) return { ...column, groupId: column.groupId ?? null };
-        return { ...column, groupId: saved.groupId ?? null, sortOrder: saved.sortOrder };
+        return {
+          ...column,
+          color: saved.color || column.color,
+          groupId: saved.groupId ?? null,
+          sortOrder: saved.sortOrder,
+        };
       })
       .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   }, [matrix, props.columns, props.activeBoardId]);
@@ -1766,6 +1774,8 @@ export default function BoardPage(props: Props) {
     .filter((group) => group.boardLocalId === props.activeBoardId)
     .slice()
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  const activeBoard = props.boards.find((board) => board.id === props.activeBoardId);
+  const paletteName = BOARD_PALETTES.find((palette) => palette.id === activeBoard?.paletteId)?.name || '';
   const columnSlot = props.activeBoardId == null ? undefined : columnPrefs[String(props.activeBoardId)];
   const autoSkipColumns = new Set(
     props.activeBoardId == null ? [] : columnAutoSkip[String(props.activeBoardId)] || [],
@@ -2931,6 +2941,56 @@ export default function BoardPage(props: Props) {
     props.onColumnsChange(saved.columns);
   }
 
+  async function paintPalette(paletteId: string) {
+    const boardId = props.activeBoardId;
+    const palette = BOARD_PALETTES.find((item) => item.id === paletteId);
+    if (readOnly || boardId == null || !palette) return;
+    const boardColumns = props.columns.filter((column) => column.boardLocalId === boardId);
+    const painted = applyBoardPalette(
+      boardColumns,
+      props.groups.filter((group) => group.boardLocalId === boardId),
+      palette,
+    );
+    const colorByKey = new Map(painted.columns.map((column) => [column.statusKey, column.color]));
+    const groupColor = new Map(painted.groups.map((group) => [group.id, group.color]));
+    const drafts = props.groups
+      .filter((group) => group.boardLocalId === boardId)
+      .map((group) => ({
+        id: group.id,
+        name: group.name,
+        color: groupColor.get(group.id) || group.color,
+        sortOrder: group.sortOrder,
+        collapsed: group.collapsed,
+        statusKeys: boardColumns.filter((column) => column.groupId === group.id).map((column) => column.statusKey),
+      }));
+    const saved = await window.api.saveColumnGroups(
+      boardId,
+      drafts,
+      boardColumns.map((column) => column.statusKey),
+    );
+    const recolored = saved.columns.map((column) => {
+      if (column.boardLocalId !== boardId) return column;
+      const color = colorByKey.get(column.statusKey);
+      return color ? { ...column, color } : column;
+    });
+    const stored = await window.api.replaceColumns(recolored);
+    props.onGroupsChange(saved.groups);
+    props.onColumnsChange(stored);
+    if (sourceMatrix) {
+      props.onMatrixChange({
+        ...sourceMatrix,
+        columns: sourceMatrix.columns.map((column) => {
+          const color = colorByKey.get(column.statusKey);
+          return color ? { ...column, color } : column;
+        }),
+      });
+    }
+    const storedBoards = await window.api.replaceSavedBoards(
+      props.boards.map((board) => (board.id === boardId ? { ...board, paletteId: palette.id } : board)),
+    );
+    props.onBoardsChange(storedBoards);
+  }
+
   function reorderColumns(fromKey: string, toKey: string) {
     if (readOnly || fromKey === toKey) return;
     const next = fromKey.startsWith('group:')
@@ -3999,6 +4059,21 @@ export default function BoardPage(props: Props) {
                   }`}
                 >
                   {sprintMark}
+                </span>
+              )}
+              <span className="shrink-0 font-semibold text-slate-400">·</span>
+              {reorderMode && !readOnly ? (
+                <PaletteMenu
+                  selectedId={activeBoard?.paletteId || ''}
+                  buttonLabel={paletteName || 'без палитры'}
+                  quiet
+                  onPick={(palette) => {
+                    void paintPalette(palette.id).catch((error) => props.onError(error instanceof Error ? error.message : String(error)));
+                  }}
+                />
+              ) : (
+                <span className={`shrink-0 font-medium ${paletteName ? 'text-slate-700' : 'text-slate-400'}`}>
+                  {paletteName || 'без палитры'}
                 </span>
               )}
             </div>

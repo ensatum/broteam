@@ -783,6 +783,7 @@ export default function App() {
             participants={developers}
             columns={columns}
             boards={boards}
+            onBoardsChange={setBoards}
             activeBoardId={activeBoardId}
             onActiveBoard={switchBoard}
             onHeaderChange={setBoardHeader}
