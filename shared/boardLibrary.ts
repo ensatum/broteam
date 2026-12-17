@@ -130,8 +130,8 @@ function labelOf(library: BoardLibrary, id: string, fallback: string): string {
 function barsOf(colors: string[]): string[] {
   if (!colors.length) return [];
   const bars: string[] = [];
-  for (let index = 0; index < 10; index += 1) {
-    const at = colors.length === 1 ? 0 : Math.round((index * (colors.length - 1)) / 9);
+  for (let index = 0; index < 7; index += 1) {
+    const at = colors.length === 1 ? 0 : Math.round((index * (colors.length - 1)) / 6);
     bars.push(colors[at]);
   }
   return bars;

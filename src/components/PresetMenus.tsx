@@ -56,12 +56,12 @@ function MenuButton(props: {
   );
 }
 
-function PaletteBars(props: { colors: string[]; shown: boolean }) {
+function PaletteMarks(props: { colors: string[]; shown: boolean }) {
   if (!props.colors.length) return null;
   return (
-    <span className={`flex h-4 shrink-0 items-end gap-px ${props.shown ? '' : 'invisible group-hover:visible'}`}>
+    <span className={`flex shrink-0 items-center gap-0.5 ${props.shown ? '' : 'invisible group-hover:visible'}`}>
       {props.colors.map((color, index) => (
-        <span key={`${color}-${index}`} className="w-[3px] rounded-sm" style={{ backgroundColor: color, height: `${8 + (index % 3) * 3}px` }} />
+        <span key={`${color}-${index}`} className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
       ))}
     </span>
   );
@@ -115,7 +115,8 @@ function CatalogColumn(props: {
                   {entry.name}
                 </button>
               )}
-              {props.showBars && <PaletteBars colors={entry.bars} shown={selected} />}
+              {props.showBars && <PaletteMarks colors={entry.bars} shown={selected} />}
+              {props.showBars && entry.protected && !editing && <span className="w-11 shrink-0" aria-hidden />}
               {!entry.protected && !editing && (
                 <>
                   <button
@@ -384,7 +385,7 @@ export function PaletteMenu(props: {
                   }}
                 >
                   <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                  <PaletteBars colors={entry.bars} shown={selected} />
+                  <PaletteMarks colors={entry.bars} shown={selected} />
                 </button>
               );
             })}

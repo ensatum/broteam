@@ -341,7 +341,7 @@ export function applyBoardPalette(
 export function paletteSwatches(palette: BoardPalette): string[] {
   const size = palette.steps.length;
   if (!size) return [];
-  const count = 10;
+  const count = 7;
   const colors: string[] = [];
   for (let index = 0; index < count; index += 1) {
     const tone = palette.steps[sample(index, count, size)];

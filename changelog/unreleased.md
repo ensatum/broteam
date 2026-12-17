@@ -13,3 +13,4 @@ Included changes since last build:
 - docs(settings): describe boards as search and column layout
 - feat(settings): pick a template from badges in its menu
 - fix(settings): confirm before deleting the selected template
+- fix(settings): show seven round palette marks in a line
