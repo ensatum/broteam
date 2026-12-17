@@ -258,11 +258,18 @@ export function templateById(library: BoardLibrary, id: string): LibraryTemplate
   return knownTemplates(library).find((item) => item.id === id) || null;
 }
 
-export function templateLabel(library: BoardLibrary, templateId: string, layoutId: string, paletteId: string, dirty: boolean): string {
-  const template = templateById(library, templateId);
-  if (!template) return 'Шаблон';
-  const pair = template.structureId === layoutId && template.paletteId === paletteId;
-  return pair && !dirty ? template.name : '???';
+export function templateChoice(
+  library: BoardLibrary,
+  templateId: string,
+  layoutId: string,
+  paletteId: string,
+  dirty: boolean,
+): LibraryTemplate | null {
+  const rows = knownTemplates(library).filter((item) => item.structureId === layoutId && item.paletteId === paletteId);
+  if (!rows.length) return null;
+  const stored = rows.find((item) => item.id === templateId);
+  if (stored) return dirty ? null : stored;
+  return rows[0];
 }
 
 export function storedStructure(library: BoardLibrary, id: string): LibraryStructure | null {

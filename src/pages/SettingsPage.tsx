@@ -34,7 +34,7 @@ import {
   storedStructure,
   structureCatalog,
   templateById,
-  templateLabel,
+  templateChoice,
   type BoardLibrary,
 } from '@shared/boardLibrary';
 import { IssueTypeMenu, PresetCluster } from '../components/PresetMenus';
@@ -1726,6 +1726,22 @@ export default function SettingsPage(props: Props) {
               .slice()
               .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
             const boardUrl = trackerBoardUrl(board.trackerBoardId);
+            const look = appearanceKey(boardColumns, boardGroups);
+            const storedTemplate = templateById(library, board.templateId || '');
+            const storedPair = Boolean(
+              storedTemplate &&
+                storedTemplate.structureId === (board.layoutId || '') &&
+                storedTemplate.paletteId === (board.paletteId || ''),
+            );
+            const drifted =
+              storedPair && templateLook[board.id] !== undefined && templateLook[board.id] !== look;
+            const chosenTemplate = templateChoice(
+              library,
+              board.templateId || '',
+              board.layoutId || '',
+              board.paletteId || '',
+              drifted,
+            );
             return (
               <div key={board.id} className="overflow-hidden rounded border border-slate-200">
                 <div className="flex items-center gap-2 px-2 py-1.5 text-sm">
@@ -1812,26 +1828,11 @@ export default function SettingsPage(props: Props) {
                     }}
                   />
                   <span className="h-6 w-px shrink-0 bg-slate-300" aria-hidden />
+                  <span className="shrink-0 text-sm text-slate-600">Шаблон</span>
                   <PresetCluster
                     disabled={busy}
-                    templateLabel={(() => {
-                      const chosen = templateById(library, board.templateId || '');
-                      const pair = Boolean(
-                        chosen &&
-                          chosen.structureId === (board.layoutId || '') &&
-                          chosen.paletteId === (board.paletteId || ''),
-                      );
-                      const look = appearanceKey(boardColumns, boardGroups);
-                      const drifted = Boolean(board.templateId) && (!pair || (templateLook[board.id] !== undefined && templateLook[board.id] !== look));
-                      return templateLabel(library, board.templateId || '', board.layoutId || '', board.paletteId || '', drifted);
-                    })()}
-                    activeTemplateId={(() => {
-                      const chosen = templateById(library, board.templateId || '');
-                      const look = appearanceKey(boardColumns, boardGroups);
-                      if (!chosen || chosen.structureId !== (board.layoutId || '') || chosen.paletteId !== (board.paletteId || '')) return '';
-                      if (templateLook[board.id] !== undefined && templateLook[board.id] !== look) return '';
-                      return chosen.id;
-                    })()}
+                    templateLabel={chosenTemplate?.name || '???'}
+                    activeTemplateId={chosenTemplate?.id || ''}
                     templates={knownTemplates(library).map((item) => ({
                       id: item.id,
                       name: item.name,

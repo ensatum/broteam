@@ -16,3 +16,4 @@ Included changes since last build:
 - fix(settings): show seven round palette marks in a line
 - fix(settings): keep the template when a group is only folded
 - fix(settings): title the template badges as a structure and palette pair
+- fix(settings): label the template control and mark an unmatched pair
