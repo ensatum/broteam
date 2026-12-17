@@ -287,7 +287,6 @@ function CatalogMenu(props: {
                           onClick={() => {
                             setConfirmDelete(false);
                             props.onPickTemplate?.(template.id);
-                            setOpen(false);
                           }}
                         >
                           {template.name}

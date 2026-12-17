@@ -27,3 +27,4 @@ Included changes since last build:
 - fix(settings): fold board groups with the task list arrows
 - fix(settings): expand groups when a template or structure is chosen
 - feat(settings): save a diverged template from its menu
+- fix(settings): keep the template menu open after a badge click
