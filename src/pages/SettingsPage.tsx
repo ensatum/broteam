@@ -1347,23 +1347,31 @@ export default function SettingsPage(props: Props) {
           )}
         </div>
 
+        <div>
         {savedBoards.length > 0 && (
-          <div ref={boardTabRow} className="flex flex-wrap gap-1.5">
+          <div ref={boardTabRow} className="flex flex-wrap items-end gap-1">
             {savedBoards.map((board) => {
               const selected = board.id === boardTab;
               const label = (board.alias || '').trim() || board.name;
               const dragging = boardTabDrag?.id === board.id;
+              const raw = (board.color || '').trim();
+              const accent = /^#([0-9a-f]{6})$/i.test(raw) ? raw : '#64748b';
               return (
                 <button
                   key={board.id}
                   type="button"
                   data-board-tab=""
-                  className={`inline-flex h-8 shrink-0 items-center rounded-sm border-2 px-2.5 text-sm ${
-                    selected ? 'font-semibold' : ''
+                  className={`relative inline-flex shrink-0 items-center rounded-t-md border-2 px-3 text-sm ${
+                    selected
+                      ? 'z-10 -mb-px h-8 font-semibold'
+                      : 'h-7 border-transparent text-slate-400 hover:text-slate-700'
                   }`}
                   style={{
-                    ...boardTabChrome(board.color, selected),
-                    cursor: boardTabDrag ? 'grabbing' : 'grab',
+                    borderColor: selected ? accent : 'transparent',
+                    borderBottomColor: selected ? '#ffffff' : 'transparent',
+                    backgroundColor: hexTint(accent, selected ? 0.34 : 0.1),
+                    color: selected ? '#0f172a' : undefined,
+                    cursor: boardTabDrag ? 'grabbing' : 'pointer',
                     opacity: dragging ? 0.45 : 1,
                   }}
                   onPointerDown={(event) => beginBoardTabDrag(event, board.id, label)}
@@ -1376,7 +1384,7 @@ export default function SettingsPage(props: Props) {
           </div>
         )}
 
-        <div className="space-y-3">
+        <div>
           {savedBoards.map((board) => {
             if (board.id !== boardTab) return null;
             const boardColumns = colDraft
@@ -1651,6 +1659,7 @@ export default function SettingsPage(props: Props) {
           {!savedBoards.length && (
             <div className="text-sm text-slate-500">Добавьте хотя бы одну доску</div>
           )}
+        </div>
         </div>
 
         <SaveActions

@@ -398,9 +398,16 @@ export function boardTabChrome(color: string | null | undefined, active: boolean
 } {
   const raw = (color || '').trim();
   const accent = /^#([0-9a-f]{6})$/i.test(raw) ? raw : '#64748b';
+  if (!active) {
+    return {
+      borderColor: 'transparent',
+      backgroundColor: hexTint(accent, 0.1),
+      color: '#94a3b8',
+    };
+  }
   return {
     borderColor: accent,
-    backgroundColor: hexTint(accent, active ? 0.42 : 0.16),
+    backgroundColor: hexTint(accent, 0.45),
     color: '#0f172a',
   };
 }
