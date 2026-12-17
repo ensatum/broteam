@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CatalogEntry } from '@shared/boardLibrary';
 import { typeIsExcluded } from '@shared/issueTypeFilter';
-import { ChevronDownIcon, TrashIcon } from './Icons';
+import { ChevronDownIcon, EditIcon, TrashIcon } from './Icons';
 
 function useMenu(
   open: boolean,
@@ -121,10 +121,10 @@ function CatalogColumn(props: {
                   <button
                     type="button"
                     title="Переименовать"
-                    className="invisible inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[11px] text-slate-500 hover:bg-white group-hover:visible"
+                    className="invisible inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-white group-hover:visible"
                     onClick={() => props.onStartEdit(entry)}
                   >
-                    ✎
+                    <EditIcon className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
@@ -147,57 +147,35 @@ function CatalogColumn(props: {
 export function PresetCluster(props: {
   disabled?: boolean;
   templateLabel: string;
+  activeTemplateId: string;
+  templates: Array<{ id: string; name: string; protected: boolean }>;
   structureId: string;
   paletteId: string;
   structures: CatalogEntry[];
   palettes: CatalogEntry[];
+  onPickTemplate: (id: string) => void;
   onPickStructure: (id: string) => void;
   onPickPalette: (id: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 p-0.5">
-      <CatalogMenu
-        disabled={props.disabled}
-        label={props.templateLabel}
-        side="both"
-        structureId={props.structureId}
-        paletteId={props.paletteId}
-        structures={props.structures}
-        palettes={props.palettes}
-        onPickStructure={props.onPickStructure}
-        onPickPalette={props.onPickPalette}
-        onRename={props.onRename}
-        onDelete={props.onDelete}
-      />
-      <CatalogMenu
-        disabled={props.disabled}
-        label={props.structures.find((item) => item.id === props.structureId)?.name || 'Структура'}
-        side="structure"
-        structureId={props.structureId}
-        paletteId={props.paletteId}
-        structures={props.structures}
-        palettes={props.palettes}
-        onPickStructure={props.onPickStructure}
-        onPickPalette={props.onPickPalette}
-        onRename={props.onRename}
-        onDelete={props.onDelete}
-      />
-      <CatalogMenu
-        disabled={props.disabled}
-        label={props.palettes.find((item) => item.id === props.paletteId)?.name || 'Палитра'}
-        side="palette"
-        structureId={props.structureId}
-        paletteId={props.paletteId}
-        structures={props.structures}
-        palettes={props.palettes}
-        onPickStructure={props.onPickStructure}
-        onPickPalette={props.onPickPalette}
-        onRename={props.onRename}
-        onDelete={props.onDelete}
-      />
-    </div>
+    <CatalogMenu
+      disabled={props.disabled}
+      label={props.templateLabel}
+      side="both"
+      activeTemplateId={props.activeTemplateId}
+      templates={props.templates}
+      structureId={props.structureId}
+      paletteId={props.paletteId}
+      structures={props.structures}
+      palettes={props.palettes}
+      onPickTemplate={props.onPickTemplate}
+      onPickStructure={props.onPickStructure}
+      onPickPalette={props.onPickPalette}
+      onRename={props.onRename}
+      onDelete={props.onDelete}
+    />
   );
 }
 
@@ -205,10 +183,13 @@ function CatalogMenu(props: {
   disabled?: boolean;
   label: string;
   side: 'both' | 'structure' | 'palette';
+  activeTemplateId?: string;
+  templates?: Array<{ id: string; name: string; protected: boolean }>;
   structureId: string;
   paletteId: string;
   structures: CatalogEntry[];
   palettes: CatalogEntry[];
+  onPickTemplate?: (id: string) => void;
   onPickStructure: (id: string) => void;
   onPickPalette: (id: string) => void;
   onRename: (id: string, name: string) => void;
@@ -268,12 +249,54 @@ function CatalogMenu(props: {
         createPortal(
           <div
             ref={menuRef}
-            className="fixed z-[10050] flex rounded-md border border-slate-200 bg-white shadow-lg"
+            className="fixed z-[10050] rounded-md border border-slate-200 bg-white shadow-lg"
             style={{ top: pos.top, left: pos.left, width }}
           >
-            {props.side !== 'palette' && column('structure')}
-            {props.side === 'both' && <div className="w-px shrink-0 bg-slate-200" />}
-            {props.side !== 'structure' && column('palette')}
+            {props.side === 'both' && props.templates && props.templates.length > 0 && (
+              <div className="flex flex-wrap gap-1 border-b border-slate-200 px-2 py-2">
+                {props.templates.map((template) => {
+                  const selected = template.id === props.activeTemplateId;
+                  return (
+                    <span
+                      key={template.id}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+                        selected
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-300 bg-white text-slate-700'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        className="max-w-[9rem] truncate"
+                        onClick={() => {
+                          props.onPickTemplate?.(template.id);
+                          setOpen(false);
+                        }}
+                      >
+                        {template.name}
+                      </button>
+                      {!template.protected && (
+                        <button
+                          type="button"
+                          title="Удалить"
+                          className={`inline-flex h-4 w-4 items-center justify-center rounded-full ${
+                            selected ? 'text-white/80 hover:bg-white/15' : 'text-slate-400 hover:bg-slate-100 hover:text-red-600'
+                          }`}
+                          onClick={() => props.onDelete(template.id)}
+                        >
+                          <TrashIcon className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            <div className="flex">
+              {props.side !== 'palette' && column('structure')}
+              {props.side === 'both' && <div className="w-px shrink-0 bg-slate-200" />}
+              {props.side !== 'structure' && column('palette')}
+            </div>
           </div>,
           document.body,
         )}

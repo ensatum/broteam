@@ -11,3 +11,4 @@ Included changes since last build:
 - feat(settings): save a board template from structure and palette
 - docs(settings): shorten the settings section of the readme
 - docs(settings): describe boards as search and column layout
+- feat(settings): pick a template from badges in its menu

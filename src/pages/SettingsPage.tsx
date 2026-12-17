@@ -26,6 +26,8 @@ import {
   commitNaming,
   deleteCatalogItem,
   emptyBoardLibrary,
+  isProtectedId,
+  knownTemplates,
   paletteById,
   paletteCatalog,
   renameCatalogItem,
@@ -220,6 +222,7 @@ export default function SettingsPage(props: Props) {
   sectionRef.current = section;
   const [issueTypes, setIssueTypes] = useState<Record<number, Array<{ key: string; display: string }>>>({});
   const [library, setLibrary] = useState<BoardLibrary>(emptyBoardLibrary);
+  const [templateLook, setTemplateLook] = useState<Record<number, string>>({});
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const boardsRef = useRef(savedBoards);
@@ -227,6 +230,21 @@ export default function SettingsPage(props: Props) {
   useEffect(() => {
     void window.api.getBoardLibrary().then(setLibrary).catch((error) => publishErr('boards', error));
   }, []);
+  useEffect(() => {
+    setTemplateLook((prev) => {
+      const next = { ...prev };
+      for (const board of savedBoards) {
+        if (next[board.id]) continue;
+        const chosen = templateById(library, board.templateId || '');
+        if (!chosen || chosen.structureId !== (board.layoutId || '') || chosen.paletteId !== (board.paletteId || '')) continue;
+        next[board.id] = appearanceKey(
+          colDraft.filter((column) => column.boardLocalId === board.id),
+          groupDraft.filter((group) => group.boardLocalId === board.id),
+        );
+      }
+      return next;
+    });
+  }, [library]);
   const [notice, setNotice] = useState<{ section: SettingsTab; block: string; tone: 'ok' | 'err'; text: string } | null>(null);
   function publishOk(block: string, text: string) {
     const where = sectionRef.current;
@@ -772,18 +790,42 @@ export default function SettingsPage(props: Props) {
     groups: ColumnGroup[],
     layoutId: string,
     statusTypes?: Record<string, string>,
+    ids?: { paletteId?: string; templateId?: string },
   ) {
-    const palette = paletteById(libraryRef.current, board.paletteId);
+    const paletteId = ids?.paletteId ?? board.paletteId;
+    const palette = paletteById(libraryRef.current, paletteId);
     let painted = { columns, groups };
     if (palette) {
       const types = palette.id === 'statuses' ? statusTypes ?? (await window.api.listStatusTypes()) : undefined;
       painted = applyPalette(columns, groups, palette, types);
     }
     stageBoardLayout(board.id, painted.columns, painted.groups);
-    setSavedBoards((prev) => prev.map((item) => (item.id === board.id ? { ...item, layoutId } : item)));
+    if (ids?.templateId) {
+      setTemplateLook((prev) => ({
+        ...prev,
+        [board.id]: appearanceKey(painted.columns, painted.groups),
+      }));
+    }
+    setSavedBoards((prev) =>
+      prev.map((item) =>
+        item.id === board.id
+          ? {
+              ...item,
+              layoutId,
+              paletteId,
+              templateId: ids?.templateId ?? item.templateId,
+            }
+          : item,
+      ),
+    );
+    return painted;
   }
 
-  async function applyStructure(board: SavedBoard, structureId: string) {
+  async function applyStructure(
+    board: SavedBoard,
+    structureId: string,
+    ids?: { paletteId?: string; templateId?: string },
+  ) {
     const columns = colDraft.filter((column) => column.boardLocalId === board.id);
     const allocate = () => {
       const id = nextGroupId.current;
@@ -831,12 +873,14 @@ export default function SettingsPage(props: Props) {
         next.map((column, index) => ({ ...column, sortOrder: index })),
         groups,
         structureId,
+        undefined,
+        ids,
       );
       return;
     }
     if (structureId === 'flat') {
       const applied = applyFlatOrder(columns);
-      await stageLaidOut(board, applied.columns, applied.groups, 'flat');
+      await stageLaidOut(board, applied.columns, applied.groups, 'flat', undefined, ids);
       return;
     }
     if (structureId === 'statuses') {
@@ -844,16 +888,22 @@ export default function SettingsPage(props: Props) {
       try {
         const types = await window.api.listStatusTypes();
         const applied = applyStatusGroups(columns, board.id, types, allocate);
-        await stageLaidOut(board, applied.columns, applied.groups, 'statuses', types);
+        await stageLaidOut(board, applied.columns, applied.groups, 'statuses', types, ids);
       } finally {
         setBusy(false);
       }
       return;
     }
-    const template = BOARD_TEMPLATES.find((item) => item.id === structureId);
-    if (!template) return;
-    const applied = applyBoardTemplate(columns, board.id, template, allocate);
-    await stageLaidOut(board, applied.columns, applied.groups, template.id);
+    const named = BOARD_TEMPLATES.find((item) => item.id === structureId);
+    if (!named) return;
+    const applied = applyBoardTemplate(columns, board.id, named, allocate);
+    await stageLaidOut(board, applied.columns, applied.groups, named.id, undefined, ids);
+  }
+
+  async function applyChosenTemplate(board: SavedBoard, templateId: string) {
+    const chosen = templateById(libraryRef.current, templateId);
+    if (!chosen) return;
+    await applyStructure(board, chosen.structureId, { paletteId: chosen.paletteId, templateId: chosen.id });
   }
 
   async function applyPaletteChoice(board: SavedBoard, paletteId: string) {
@@ -1764,21 +1814,36 @@ export default function SettingsPage(props: Props) {
                   <span className="h-6 w-px shrink-0 bg-slate-300" aria-hidden />
                   <PresetCluster
                     disabled={busy}
-                    templateLabel={templateLabel(
-                      library,
-                      board.templateId || '',
-                      board.layoutId || '',
-                      board.paletteId || '',
-                      appearanceKey(boardColumns, boardGroups) !==
-                        appearanceKey(
-                          props.columns.filter((column) => column.boardLocalId === board.id),
-                          props.groups.filter((group) => group.boardLocalId === board.id),
-                        ),
-                    )}
+                    templateLabel={(() => {
+                      const chosen = templateById(library, board.templateId || '');
+                      const pair = Boolean(
+                        chosen &&
+                          chosen.structureId === (board.layoutId || '') &&
+                          chosen.paletteId === (board.paletteId || ''),
+                      );
+                      const look = appearanceKey(boardColumns, boardGroups);
+                      const drifted = Boolean(board.templateId) && (!pair || (templateLook[board.id] !== undefined && templateLook[board.id] !== look));
+                      return templateLabel(library, board.templateId || '', board.layoutId || '', board.paletteId || '', drifted);
+                    })()}
+                    activeTemplateId={(() => {
+                      const chosen = templateById(library, board.templateId || '');
+                      const look = appearanceKey(boardColumns, boardGroups);
+                      if (!chosen || chosen.structureId !== (board.layoutId || '') || chosen.paletteId !== (board.paletteId || '')) return '';
+                      if (templateLook[board.id] !== undefined && templateLook[board.id] !== look) return '';
+                      return chosen.id;
+                    })()}
+                    templates={knownTemplates(library).map((item) => ({
+                      id: item.id,
+                      name: item.name,
+                      protected: isProtectedId(item.id),
+                    }))}
                     structureId={board.layoutId || ''}
                     paletteId={board.paletteId || ''}
                     structures={structureCatalog(library)}
                     palettes={paletteCatalog(library)}
+                    onPickTemplate={(id) => {
+                      void applyChosenTemplate(board, id).catch((error) => publishErr('boards', error));
+                    }}
                     onPickStructure={(id) => {
                       void applyStructure(board, id).catch((error) => publishErr('boards', error));
                     }}
@@ -1804,9 +1869,25 @@ export default function SettingsPage(props: Props) {
                       void window.api.saveBoardLibrary(next).catch((error) => publishErr('boards', error));
                     }}
                   />
+                  {boardGroups.length > 0 && (
+                    <button
+                      type="button"
+                      className="ml-auto inline-flex h-8 items-center rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50"
+                      onClick={() => {
+                        const fold = boardGroups.some((group) => !group.collapsed);
+                        stageBoardLayout(
+                          board.id,
+                          boardColumns,
+                          boardGroups.map((group) => ({ ...group, collapsed: fold })),
+                        );
+                      }}
+                    >
+                      {boardGroups.some((group) => !group.collapsed) ? 'Свернуть всё' : 'Развернуть всё'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="inline-flex h-8 items-center gap-1.5 rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    className={`${boardGroups.length > 0 ? '' : 'ml-auto '}inline-flex h-8 items-center gap-1.5 rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50`}
                     disabled={busy}
                     onClick={() => {
                       const id = nextGroupId.current;
@@ -1827,22 +1908,6 @@ export default function SettingsPage(props: Props) {
                     <PlusCircleIcon className="h-4 w-4" />
                     Добавить группу
                   </button>
-                  {boardGroups.length > 0 && (
-                    <button
-                      type="button"
-                      className="ml-auto inline-flex h-8 items-center rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50"
-                      onClick={() => {
-                        const fold = boardGroups.some((group) => !group.collapsed);
-                        stageBoardLayout(
-                          board.id,
-                          boardColumns,
-                          boardGroups.map((group) => ({ ...group, collapsed: fold })),
-                        );
-                      }}
-                    >
-                      {boardGroups.some((group) => !group.collapsed) ? 'Свернуть всё' : 'Развернуть всё'}
-                    </button>
-                  )}
                   </div>
                   <div
                     ref={(node) => {
