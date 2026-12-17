@@ -570,8 +570,8 @@ export type CellSelection = {
 
 export default function BoardPage(props: Props) {
   const { readOnly } = props;
-  // A matrix belongs to one board. The previous install stored a single
-  // BROCARDDEV cache with no owner; it must not fill every other board.
+  // A matrix belongs to one board. An older install stored one cache with no
+  // owner; it must not fill every other board.
   const sourceMatrix =
     props.matrix != null &&
     props.activeBoardId != null &&
