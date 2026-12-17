@@ -610,7 +610,7 @@ export default function App() {
                             return;
                           }
                           if (id === 'settings') {
-                            setSettingsSection('app');
+                            setSettingsSection(boards.length > 0 ? 'boards' : 'app');
                             setEditExit((value) => value + 1);
                           }
                           setTab(id);

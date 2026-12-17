@@ -23,3 +23,4 @@ Included changes since last build:
 - fix(settings): keep preset templates, structures, and palettes unchanged
 - fix(settings): save a chosen template without asking for a new name
 - fix(settings): select the template that was just named
+- fix(settings): open boards when boards are already added
