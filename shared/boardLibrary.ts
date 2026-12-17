@@ -230,7 +230,6 @@ export function appearanceKey(columns: BoardColumnConfig[], groups: ColumnGroup[
             'g',
             section.group.name,
             section.group.color,
-            section.group.collapsed,
             section.columns.map((column) => [column.statusKey, column.color]),
           ],
     ),

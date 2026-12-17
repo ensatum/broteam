@@ -14,3 +14,4 @@ Included changes since last build:
 - feat(settings): pick a template from badges in its menu
 - fix(settings): confirm before deleting the selected template
 - fix(settings): show seven round palette marks in a line
+- fix(settings): keep the template when a group is only folded

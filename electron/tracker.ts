@@ -128,6 +128,15 @@ function workflowBindings(workflows: unknown): Array<{ id: string; types: Workfl
   return bindings;
 }
 
+function statusPage(payload: unknown): Array<{ key?: string; type?: string | null }> {
+  const list = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { values?: unknown }).values)
+      ? (payload as { values: unknown[] }).values
+      : [];
+  return list.filter((item): item is { key?: string; type?: string | null } => Boolean(item) && typeof item === 'object');
+}
+
 export class TrackerClient {
   private statusTypes: Map<string, string> | null = null;
   private priorityOrders: Map<string, number> | null = null;
@@ -510,14 +519,11 @@ export class TrackerClient {
     if (this.statusTypes) return this.statusTypes;
     const types = new Map<string, string>();
     for (let page = 1; page <= 20; page += 1) {
-      const list = await this.request<Array<{ key?: string; type?: string | null }>>(
-        page === 1 ? '/v3/statuses' : '/v2/statuses',
-        page === 1 ? { retries: 1 } : { query: { perPage: 100, page } },
-      ).catch(() =>
-        this.request<Array<{ key?: string; type?: string | null }>>('/v2/statuses', {
-          query: { perPage: 100, page },
-        }),
+      const query = { perPage: 100, page };
+      const payload = await this.request<unknown>('/v3/statuses', { query, retries: 1 }).catch(() =>
+        this.request<unknown>('/v2/statuses', { query }),
       );
+      const list = statusPage(payload);
       let added = 0;
       for (const status of list) {
         if (!status.key || !status.type) continue;
