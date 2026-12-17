@@ -51,7 +51,7 @@ import { excludedTypeKeys } from '@shared/issueTypeFilter';
 import { DEFAULT_GITHUB, DEVELOPER_TONE_PRESETS, PARTICIPANT_ROLES, boardTabChrome, hexTint, normalizeDeveloperTone, trackerBoardUrl } from '@shared/types';
 import { sessionLog } from '../sessionLog';
 import ColorField from '../components/ColorField';
-import { ActivityIcon, ArrowDownIcon, ArrowRightIcon, BellOffIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, MoveIcon, PlusCircleIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon } from '../components/Icons';
+import { ActivityIcon, ArrowDownIcon, ArrowRightIcon, BellOffIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, InfoIcon, Maximize2Icon, Minimize2Icon, MoveIcon, PlusCircleIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon } from '../components/Icons';
 import { DEFAULT_WORK_SCHEDULE, type WorkSchedule } from '../autoRefresh';
 import {
   DEFAULT_STORY_POINT_COLORS,
@@ -1893,20 +1893,38 @@ export default function SettingsPage(props: Props) {
                     }}
                   />
                   {boardGroups.length > 0 && (
-                    <button
-                      type="button"
-                      className="ml-auto inline-flex h-8 items-center rounded border border-slate-300 px-2 text-sm text-slate-700 hover:bg-slate-50"
-                      onClick={() => {
-                        const fold = boardGroups.some((group) => !group.collapsed);
-                        stageBoardLayout(
-                          board.id,
-                          boardColumns,
-                          boardGroups.map((group) => ({ ...group, collapsed: fold })),
-                        );
-                      }}
-                    >
-                      {boardGroups.some((group) => !group.collapsed) ? 'Свернуть всё' : 'Развернуть всё'}
-                    </button>
+                    <div className="ml-auto inline-flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        title="Развернуть все"
+                        disabled={boardGroups.every((group) => !group.collapsed)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
+                        onClick={() =>
+                          stageBoardLayout(
+                            board.id,
+                            boardColumns,
+                            boardGroups.map((group) => ({ ...group, collapsed: false })),
+                          )
+                        }
+                      >
+                        <Maximize2Icon />
+                      </button>
+                      <button
+                        type="button"
+                        title="Свернуть все"
+                        disabled={boardGroups.every((group) => group.collapsed)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
+                        onClick={() =>
+                          stageBoardLayout(
+                            board.id,
+                            boardColumns,
+                            boardGroups.map((group) => ({ ...group, collapsed: true })),
+                          )
+                        }
+                      >
+                        <Minimize2Icon />
+                      </button>
+                    </div>
                   )}
                   <button
                     type="button"
