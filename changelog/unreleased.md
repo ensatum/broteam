@@ -1,3 +1,4 @@
 Included changes since last build:
 - fix(board): outline only the selected board tab
 - fix(settings): darken the middle of the calm palettes
+- fix(settings): separate calm palette stages by hue
