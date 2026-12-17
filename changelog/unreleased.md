@@ -9,3 +9,4 @@ Included changes since last build:
 - fix(settings): split the story points intro
 - fix(settings): list member columns on the group row
 - feat(settings): save a board template from structure and palette
+- docs(settings): shorten the settings section of the readme
