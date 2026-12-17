@@ -306,6 +306,7 @@ export function commitNaming(
     templateId: string;
     layoutId: string;
     paletteId: string;
+    link?: boolean;
     columns: BoardColumnConfig[];
     groups: ColumnGroup[];
   }>,
@@ -316,11 +317,18 @@ export function commitNaming(
     const groups = structureSnapshot(row.columns, row.groups);
     const colors = colorsOf(row.columns, row.groups);
     const current = templateById(next, row.templateId);
+    const structureKnown = Boolean(row.layoutId) && (isProtectedId(row.layoutId) || next.structures.some((item) => item.id === row.layoutId));
+    const paletteKnown = Boolean(paletteById(next, row.paletteId));
     if (row.mode === 'update' && current && isProtectedId(current.id)) {
       assigned.push({ templateId: current.id, layoutId: current.structureId, paletteId: current.paletteId });
       return;
     }
     const update = row.mode === 'update' && current && !isProtectedId(current.id);
+    if (update && current && row.link && structureKnown && paletteKnown) {
+      writeTemplate(next, current.id, current.name, row.layoutId, row.paletteId);
+      assigned.push({ templateId: current.id, layoutId: row.layoutId, paletteId: row.paletteId });
+      return;
+    }
     if (update && current) {
       const structureId = isProtectedId(current.structureId) ? nextId('s', index) : current.structureId;
       const paletteId = isProtectedId(current.paletteId) ? nextId('p', index) : current.paletteId;
@@ -332,8 +340,6 @@ export function commitNaming(
     }
     const name = row.name.trim() || 'Шаблон';
     const templateId = nextId('t', index);
-    const structureKnown = Boolean(row.layoutId) && (isProtectedId(row.layoutId) || next.structures.some((item) => item.id === row.layoutId));
-    const paletteKnown = Boolean(paletteById(next, row.paletteId));
     if (structureKnown && paletteKnown) {
       writeTemplate(next, templateId, name, row.layoutId, row.paletteId);
       assigned.push({ templateId, layoutId: row.layoutId, paletteId: row.paletteId });

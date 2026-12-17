@@ -25,7 +25,7 @@ function useMenu(
 function menuPosition(root: HTMLDivElement | null, width: number): { top: number; left: number } {
   const rect = root?.getBoundingClientRect();
   if (!rect) return { top: 0, left: 0 };
-  const menuH = 360;
+  const menuH = 440;
   const spaceBelow = window.innerHeight - rect.bottom;
   const top = spaceBelow < menuH && rect.top > menuH ? rect.top - menuH - 4 : rect.bottom + 4;
   return { top, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) };
@@ -149,11 +149,14 @@ export function PresetCluster(props: {
   paletteId: string;
   structures: CatalogEntry[];
   palettes: CatalogEntry[];
+  saveOffer: { currentName: string } | null;
   onPickTemplate: (id: string) => void;
   onPickStructure: (id: string) => void;
   onPickPalette: (id: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+  onSaveTemplate: (mode: 'update' | 'create', name: string) => void;
+  onCancelTemplate: () => void;
 }) {
   return (
     <CatalogMenu
@@ -166,11 +169,14 @@ export function PresetCluster(props: {
       paletteId={props.paletteId}
       structures={props.structures}
       palettes={props.palettes}
+      saveOffer={props.saveOffer}
       onPickTemplate={props.onPickTemplate}
       onPickStructure={props.onPickStructure}
       onPickPalette={props.onPickPalette}
       onRename={props.onRename}
       onDelete={props.onDelete}
+      onSaveTemplate={props.onSaveTemplate}
+      onCancelTemplate={props.onCancelTemplate}
     />
   );
 }
@@ -185,17 +191,22 @@ function CatalogMenu(props: {
   paletteId: string;
   structures: CatalogEntry[];
   palettes: CatalogEntry[];
+  saveOffer?: { currentName: string } | null;
   onPickTemplate?: (id: string) => void;
   onPickStructure: (id: string) => void;
   onPickPalette: (id: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+  onSaveTemplate?: (mode: 'update' | 'create', name: string) => void;
+  onCancelTemplate?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const [editingId, setEditingId] = useState('');
   const [editingValue, setEditingValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [saveMode, setSaveMode] = useState<'update' | 'create'>('create');
+  const [saveName, setSaveName] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const width = props.side === 'both' ? 560 : props.side === 'palette' ? 300 : 240;
@@ -203,6 +214,10 @@ function CatalogMenu(props: {
   useEffect(() => {
     if (!open) setConfirmDelete(false);
   }, [open]);
+  useEffect(() => {
+    setSaveMode(props.saveOffer?.currentName ? 'update' : 'create');
+    setSaveName('');
+  }, [props.saveOffer?.currentName, Boolean(props.saveOffer)]);
   const column = (side: 'structure' | 'palette') => (
     <CatalogColumn
       title={side === 'structure' ? 'Структура' : 'Палитра'}
@@ -329,6 +344,58 @@ function CatalogMenu(props: {
               {props.side === 'both' && <div className="w-px shrink-0 bg-slate-200" />}
               {props.side !== 'structure' && column('palette')}
             </div>
+            {props.side === 'both' && props.saveOffer && (
+              <div className="flex items-center gap-3 border-t border-slate-200 px-2 py-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  {props.saveOffer.currentName && (
+                    <label className="flex items-center gap-2 text-xs text-slate-800">
+                      <input
+                        type="radio"
+                        className="shrink-0"
+                        checked={saveMode === 'update'}
+                        onChange={() => setSaveMode('update')}
+                      />
+                      <span className="truncate">{props.saveOffer.currentName}</span>
+                    </label>
+                  )}
+                  <label className="flex items-center gap-2 text-xs text-slate-800">
+                    <input
+                      type="radio"
+                      className="shrink-0"
+                      checked={saveMode === 'create'}
+                      onChange={() => setSaveMode('create')}
+                    />
+                    <input
+                      className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-2 text-xs"
+                      placeholder="новый шаблон"
+                      value={saveName}
+                      onFocus={() => setSaveMode('create')}
+                      onChange={(event) => {
+                        setSaveMode('create');
+                        setSaveName(event.target.value);
+                      }}
+                    />
+                  </label>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="h-7 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50"
+                    onClick={() => props.onCancelTemplate?.()}
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="button"
+                    className="h-7 rounded-md bg-slate-900 px-2.5 text-xs text-white hover:bg-slate-800 disabled:opacity-50"
+                    disabled={props.disabled || (saveMode === 'create' && !saveName.trim())}
+                    onClick={() => props.onSaveTemplate?.(saveMode, saveName.trim())}
+                  >
+                    Сохранить
+                  </button>
+                </div>
+              </div>
+            )}
           </div>,
           document.body,
         )}

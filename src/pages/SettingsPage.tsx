@@ -223,6 +223,7 @@ export default function SettingsPage(props: Props) {
   const [issueTypes, setIssueTypes] = useState<Record<number, Array<{ key: string; display: string }>>>({});
   const [library, setLibrary] = useState<BoardLibrary>(emptyBoardLibrary);
   const [templateLook, setTemplateLook] = useState<Record<number, string>>({});
+  const composedLook = useRef<Record<number, string>>({});
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const boardsRef = useRef(savedBoards);
@@ -801,6 +802,7 @@ export default function SettingsPage(props: Props) {
       painted = applyPalette(columns, opened, palette, types);
     }
     stageBoardLayout(board.id, painted.columns, painted.groups);
+    composedLook.current[board.id] = appearanceKey(painted.columns, painted.groups);
     if (ids?.templateId) {
       setTemplateLook((prev) => ({
         ...prev,
@@ -917,10 +919,64 @@ export default function SettingsPage(props: Props) {
       const types = palette.id === 'statuses' ? await window.api.listStatusTypes() : undefined;
       const applied = applyPalette(columns, groups, palette, types);
       stageBoardLayout(board.id, applied.columns, applied.groups);
+      composedLook.current[board.id] = appearanceKey(applied.columns, applied.groups);
       setSavedBoards((prev) => prev.map((item) => (item.id === board.id ? { ...item, paletteId } : item)));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveMenuTemplate(board: SavedBoard, mode: 'update' | 'create', name: string) {
+    const columns = colDraft.filter((column) => column.boardLocalId === board.id);
+    const groups = groupDraft.filter((group) => group.boardLocalId === board.id);
+    const look = appearanceKey(columns, groups);
+    const link = composedLook.current[board.id] === look;
+    const committed = commitNaming(libraryRef.current, [
+      {
+        mode,
+        name,
+        templateId: board.templateId || '',
+        layoutId: link ? board.layoutId || '' : '',
+        paletteId: link ? board.paletteId || '' : '',
+        link,
+        columns,
+        groups,
+      },
+    ]);
+    const stored = await window.api.saveBoardLibrary(committed.library);
+    setLibrary(stored);
+    const assigned = committed.assigned[0];
+    if (!assigned) return;
+    const nextBoards = boardsRef.current.map((item) =>
+      item.id === board.id
+        ? { ...item, templateId: assigned.templateId, layoutId: assigned.layoutId, paletteId: assigned.paletteId }
+        : item,
+    );
+    boardsRef.current = nextBoards;
+    setSavedBoards(nextBoards);
+    composedLook.current[board.id] = look;
+    setTemplateLook((prev) => ({ ...prev, [board.id]: look }));
+  }
+
+  function cancelMenuTemplate(board: SavedBoard) {
+    const template = templateById(libraryRef.current, board.templateId || '');
+    if (template) {
+      void applyChosenTemplate(board, template.id).catch((error) => publishErr('boards', error));
+      return;
+    }
+    const saved = props.boards.find((item) => item.id === board.id);
+    const columns = props.columns.filter((column) => column.boardLocalId === board.id);
+    const groups = props.groups.filter((group) => group.boardLocalId === board.id);
+    stageBoardLayout(board.id, columns, groups);
+    composedLook.current[board.id] = appearanceKey(columns, groups);
+    if (!saved) return;
+    setSavedBoards((prev) =>
+      prev.map((item) =>
+        item.id === board.id
+          ? { ...item, layoutId: saved.layoutId || '', paletteId: saved.paletteId || '', templateId: saved.templateId || '' }
+          : item,
+      ),
+    );
   }
   const stageLayoutRef = useRef(stageBoardLayout);
   stageLayoutRef.current = stageBoardLayout;
@@ -1892,6 +1948,15 @@ export default function SettingsPage(props: Props) {
                       );
                       void window.api.saveBoardLibrary(next).catch((error) => publishErr('boards', error));
                     }}
+                    saveOffer={
+                      chosenTemplate
+                        ? null
+                        : { currentName: storedTemplate && !isProtectedId(storedTemplate.id) ? storedTemplate.name : '' }
+                    }
+                    onSaveTemplate={(mode, name) => {
+                      void saveMenuTemplate(board, mode, name).catch((error) => publishErr('boards', error));
+                    }}
+                    onCancelTemplate={() => cancelMenuTemplate(board)}
                   />
                   {boardGroups.length > 0 && (
                     <div className="ml-auto inline-flex shrink-0 items-center gap-0.5">
