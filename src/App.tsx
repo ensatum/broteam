@@ -640,13 +640,15 @@ export default function App() {
                     key={item.id}
                     type="button"
                     data-board-badge={item.id}
-                    className={`relative inline-flex h-7 shrink-0 items-center rounded-sm border-2 px-2.5 text-sm ${badgeClass}`}
+                    className={`relative inline-flex h-7 shrink-0 items-center rounded-sm border-2 pl-2.5 text-sm ${
+                      changed ? 'pr-5' : 'pr-2.5'
+                    } ${badgeClass}`}
                     style={refreshing ? undefined : boardTabChrome(item.color, active)}
                     onClick={() => switchBoard(item.id)}
                   >
                     {(item.alias || '').trim() || item.name}
                     {changed && (
-                      <span className="pointer-events-none absolute right-1 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-amber-400" />
+                      <span className="pointer-events-none absolute right-1.5 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-amber-400 ring-1 ring-white" />
                     )}
                   </button>
                 );
