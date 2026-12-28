@@ -5350,6 +5350,7 @@ export default function BoardPage(props: Props) {
           )}
           {widgetsOpen && paintStage !== 'rails' && matrix && (
             <BoardWidgets
+              boards={props.boards}
               issues={uniqueMatrixIssues(matrix).filter((issue) => {
                 if (finalKeys?.has(issue.statusKey)) return false;
                 if (castPersonId == null) return true;

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import type { TrackerIssue } from '@shared/types';
+import { useEffect, useMemo, useState } from 'react';
+import type { BoardMatrix, SavedBoard, TrackerIssue } from '@shared/types';
 import {
   deadlineDaysLeft,
   isIssueStale,
@@ -11,7 +11,7 @@ import {
 import { isAboveNormalPriority, priorityOrderOf } from '@shared/priority';
 import { ArrowLeftIcon, ArrowRightIcon, CrosshairIcon, EyeOffIcon, GearIcon } from './Icons';
 import { InstantTip } from './InstantTip';
-import { epicOptions } from './EpicFilter';
+import { epicOptions, type EpicRef } from './EpicFilter';
 import { darkenHex, hexTint } from '@shared/types';
 
 export type WidgetKind = 'deadline' | 'priority' | 'stale' | 'scope' | 'roles';
@@ -27,6 +27,7 @@ type WidgetPrefs = {
   sorts: SortKey[];
   limit: number;
   color: string;
+  title: string;
 };
 
 const ORDER_KEY = 'broteam.widgetOrder';
@@ -83,7 +84,27 @@ function defaultPrefs(kind: WidgetKind = 'scope'): WidgetPrefs {
     sorts: ['deadline', 'priority'],
     limit: 10,
     color: DEFAULT_COLORS[kind],
+    title: '',
   };
+}
+
+function widgetTitle(kind: WidgetKind, prefs: WidgetPrefs): string {
+  return prefs.title.trim() || TITLES[kind];
+}
+
+function matrixEpicRefs(matrix: BoardMatrix): Array<{ epicKey?: string | null; epicDisplay?: string | null }> {
+  const items: Array<{ epicKey?: string | null; epicDisplay?: string | null }> = [];
+  const seen = new Set<string>();
+  for (const row of matrix.developers) {
+    for (const list of Object.values(row.issuesByColumn)) {
+      for (const issue of list) {
+        if (seen.has(issue.key)) continue;
+        seen.add(issue.key);
+        items.push(issue);
+      }
+    }
+  }
+  return items;
 }
 
 function widgetUrgency(issue: TrackerIssue): number {
@@ -155,6 +176,7 @@ function loadPrefs(): Record<WidgetKind, WidgetPrefs> {
           : ['deadline', 'priority'],
         limit: typeof item.limit === 'number' && item.limit >= 1 ? Math.min(50, Math.round(item.limit)) : 10,
         color: typeof item.color === 'string' && COLOR_RE.test(item.color) ? item.color : DEFAULT_COLORS[kind],
+        title: typeof item.title === 'string' ? item.title.trim().slice(0, 40) : '',
       };
       if (!fallback[kind].sorts.length) fallback[kind].sorts = ['deadline', 'priority'];
     }
@@ -245,6 +267,7 @@ function fillSlot(count: number, index: number): string {
 
 export function BoardWidgets(props: {
   issues: TrackerIssue[];
+  boards?: SavedBoard[];
   fill?: boolean;
   columnOf: (issue: TrackerIssue) => { color: string; title: string };
   onPick: (issue: TrackerIssue) => void;
@@ -256,7 +279,8 @@ export function BoardWidgets(props: {
   const [order, setOrder] = useState<WidgetKind[]>(loadOrder);
   const [scopeHidden, setScopeHidden] = useState(loadHidden);
   const [prefs, setPrefs] = useState<Record<WidgetKind, WidgetPrefs>>(loadPrefs);
-  const epics = useMemo(() => epicOptions(props.issues), [props.issues]);
+  const [boardEpics, setBoardEpics] = useState(() => epicOptions(props.issues));
+  const epics = boardEpics;
   const priorities = useMemo(() => {
     const byKey = new Map<string, { key: string; label: string; order: number }>();
     for (const issue of props.issues) {
@@ -306,9 +330,38 @@ export function BoardWidgets(props: {
     setSettingsKind(kind);
   }
 
+  useEffect(() => {
+    if (!settingsKind) {
+      setBoardEpics(epicOptions(props.issues));
+      return;
+    }
+    let cancelled = false;
+    const boards = (props.boards || []).filter((board) => board.enabled && board.id > 0);
+    setBoardEpics(epicOptions(props.issues));
+    void (async () => {
+      const items: EpicRef[] = [...props.issues];
+      for (const board of boards) {
+        const matrix = await window.api.getLastBoard(board.id);
+        if (cancelled) return;
+        if (matrix) items.push(...matrixEpicRefs(matrix));
+      }
+      if (!cancelled) setBoardEpics(epicOptions(items));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsKind, props.issues, props.boards]);
+
   function applySettings() {
     if (!settingsKind) return;
-    const next = { ...prefs, [settingsKind]: { ...draft, limit: Math.max(1, Math.min(50, Math.round(draft.limit) || 10)) } };
+    const next = {
+      ...prefs,
+      [settingsKind]: {
+        ...draft,
+        title: draft.title.trim().slice(0, 40),
+        limit: Math.max(1, Math.min(50, Math.round(draft.limit) || 10)),
+      },
+    };
     if (!next[settingsKind].sorts.length) next[settingsKind].sorts = ['deadline', 'priority'];
     setPrefs(next);
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
@@ -342,6 +395,7 @@ export function BoardWidgets(props: {
           const hidden = kind === 'scope' && scopeHidden;
           const settingsOpen = settingsKind === kind;
           const color = settingsOpen ? draft.color : prefs[kind].color;
+          const title = widgetTitle(kind, settingsOpen ? draft : prefs[kind]);
           const headerBg = hexTint(color, 0.16);
           const headerText = darkenHex(color, 0.45);
           return (
@@ -356,7 +410,7 @@ export function BoardWidgets(props: {
                 className="flex min-h-7 shrink-0 items-center gap-1 border-b px-2 py-0.5 text-sm font-semibold"
                 style={{ background: headerBg, borderColor: hexTint(color, 0.35), color: headerText }}
               >
-                <span className="min-w-0 truncate">{TITLES[kind]}</span>
+                <span className="min-w-0 truncate">{title}</span>
                 <span className="shrink-0 tabular-nums" style={{ color: hexTint(headerText, 0.7) }}>{rows.length}</span>
                 {editing && (
                   <span className="flex shrink-0 items-center gap-0.5">
@@ -402,6 +456,17 @@ export function BoardWidgets(props: {
               </header>
               {settingsOpen ? (
                 <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2 py-1 text-[11px] text-slate-700">
+                  <label className="flex items-center gap-1">
+                    <span className="shrink-0 font-medium text-slate-500">Заголовок</span>
+                    <input
+                      type="text"
+                      className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
+                      maxLength={40}
+                      placeholder={TITLES[kind]}
+                      value={draft.title}
+                      onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
+                    />
+                  </label>
                   <label className="flex items-center gap-1">
                     <span className="font-medium text-slate-500">Оттенок</span>
                     <input
@@ -550,6 +615,8 @@ export function BoardWidgets(props: {
                     Применить
                   </button>
                 </div>
+              ) : rows.length === 0 ? (
+                <div className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-slate-400">Чисто</div>
               ) : (
                 <ul className="min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
                   {rows.slice(0, prefs[kind].limit).map((issue) => (
