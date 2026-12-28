@@ -6583,19 +6583,43 @@ function PersonViewPick(props: {
   onPersonId: (id: number | null) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const selected = props.people.find((person) => person.id === props.personId) || null;
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (rootRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <button
         type="button"
-        className="inline-flex h-7 max-w-[12rem] items-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] text-slate-700 hover:bg-slate-50"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="inline-flex h-7 w-44 items-center gap-1 rounded-md border border-slate-400 bg-white px-2 text-[12px] font-medium text-slate-800 hover:bg-slate-50"
         onClick={() => setOpen((value) => !value)}
       >
-        <UsersIcon className="h-3.5 w-3.5" />
-        <span className="truncate">{selected ? selected.displayName || selected.login : 'Все'}</span>
+        <UsersIcon className="h-3.5 w-3.5 shrink-0 text-slate-600" />
+        <span className="min-w-0 flex-1 truncate text-left">
+          {selected ? selected.displayName || selected.login : 'Все'}
+        </span>
+        <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-[9999] mt-1 max-h-72 w-56 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
+        <div className="absolute right-0 top-full z-[9999] mt-1 max-h-72 w-44 overflow-y-auto rounded-lg border border-slate-300 bg-white py-1 shadow-xl">
           <button
             type="button"
             className="block w-full px-3 py-1 text-left text-xs hover:bg-slate-50"
