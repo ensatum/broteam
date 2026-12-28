@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { BoardMatrix, SavedBoard, TrackerIssue } from '@shared/types';
 import {
   deadlineDaysLeft,
+  formatDays,
   isIssueStale,
   issueDeadlineTone,
   issueIsDone,
@@ -52,6 +53,21 @@ const DEADLINES: Array<{ key: DeadlineTone; label: string; color: string }> = [
   { key: 'soon', label: 'Сегодня или 5 дней', color: '#d97706' },
   { key: 'later', label: 'Дальше', color: '#2563eb' },
 ];
+const DEADLINE_CLASS: Record<DeadlineTone, string> = {
+  overdue: 'text-red-600',
+  soon: 'text-amber-500',
+  later: 'text-sky-500',
+};
+const MISSING_MARKS: Array<{
+  letter: string;
+  tip: string;
+  missing: (issue: TrackerIssue) => boolean;
+}> = [
+  { letter: 'D', tip: 'Нет разработчика', missing: (issue) => !issue.assigneeDisplay?.trim() },
+  { letter: 'R', tip: 'Нет ревьюера', missing: (issue) => !issue.reviewerDisplay?.trim() },
+  { letter: 'T', tip: 'Нет тестировщика', missing: (issue) => !issue.qaDisplay?.trim() },
+];
+const DAY_MS = 24 * 60 * 60 * 1000;
 const STATUS_TYPES: Array<{ key: string; label: string }> = [
   { key: 'new', label: 'Новый' },
   { key: 'inProgress', label: 'В работе' },
@@ -128,13 +144,29 @@ function widgetUrgency(issue: TrackerIssue): number {
   return prio + due;
 }
 
-function deadlineDate(issue: TrackerIssue): string {
-  if (!issue.deadline) return 'без срока';
+function deadlineDate(issue: TrackerIssue): string | null {
+  if (!issue.deadline) return null;
   return issue.deadline.slice(0, 10).split('-').reverse().join('.');
 }
 
-function priorityName(issue: TrackerIssue): string {
-  return issue.priorityDisplay?.trim() || 'без приоритета';
+function deadlineTip(issue: TrackerIssue): string {
+  const days = deadlineDaysLeft(issue);
+  if (days == null) return '';
+  if (days === 0) return 'Дедлайн сегодня';
+  if (days < 0) return `Дедлайн прошёл ${Math.abs(days)} дн.`;
+  return `Дедлайн через ${days} дн.`;
+}
+
+function idleDays(issue: TrackerIssue): number | null {
+  const last = issueLastActivityMs(issue);
+  if (last == null) return null;
+  return Math.max(0, Math.floor((Date.now() - last) / DAY_MS));
+}
+
+function activityTip(issue: TrackerIssue): string {
+  const last = issueLastActivityMs(issue);
+  if (last == null) return '';
+  return `Активность\n${new Date(last).toLocaleDateString('ru-RU')}`;
 }
 
 function missingRoles(issue: TrackerIssue): string[] {
@@ -143,6 +175,62 @@ function missingRoles(issue: TrackerIssue): string[] {
   if (!issue.reviewerDisplay?.trim()) missing.push('ревьюера');
   if (!issue.qaDisplay?.trim()) missing.push('тестировщика');
   return missing;
+}
+
+function MetaTip(props: { text: string; className?: string; children: ReactNode }) {
+  return (
+    <InstantTip text={props.text} className={`cursor-default ${props.className || ''}`.trim()}>
+      {props.children}
+    </InstantTip>
+  );
+}
+
+function WidgetMeta(props: { issue: TrackerIssue; kind: WidgetKind }) {
+  const date = deadlineDate(props.issue);
+  const tone = issueDeadlineTone(props.issue);
+  const priority = props.issue.priorityDisplay?.trim() || '';
+  const idle = idleDays(props.issue);
+  const marks = props.kind === 'roles' ? MISSING_MARKS.filter((mark) => mark.missing(props.issue)) : [];
+  const parts: ReactNode[] = [];
+  if (date && tone) {
+    parts.push(
+      <MetaTip key="deadline" text={deadlineTip(props.issue)} className={`shrink-0 font-semibold ${DEADLINE_CLASS[tone]}`}>
+        {date}
+      </MetaTip>,
+    );
+  }
+  if (priority) {
+    parts.push(
+      <MetaTip key="priority" text="Приоритет" className="inline-block min-w-0 max-w-full truncate">
+        {priority}
+      </MetaTip>,
+    );
+  }
+  if (idle != null) {
+    parts.push(
+      <MetaTip key="idle" text={activityTip(props.issue)} className="shrink-0">
+        {formatDays(idle)}
+      </MetaTip>,
+    );
+  }
+  for (const mark of marks) {
+    parts.push(
+      <MetaTip key={mark.letter} text={mark.tip} className="shrink-0 font-medium">
+        {mark.letter}
+      </MetaTip>,
+    );
+  }
+  if (!parts.length) return null;
+  return (
+    <div className="flex min-w-0 items-baseline overflow-hidden pl-2 text-[10px] text-slate-400">
+      {parts.map((part, index) => (
+        <span key={index} className="inline-flex min-w-0 items-baseline">
+          {index > 0 ? <span className="shrink-0 px-0.5">·</span> : null}
+          {part}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function loadOrder(): WidgetKind[] {
@@ -257,15 +345,6 @@ export function collectWidgetIssues(
       const column = columnOf(issue);
       return { ...issue, statusColor: column.color, statusTitle: column.title };
     });
-}
-
-function widgetReason(issue: TrackerIssue, kind: WidgetKind): string {
-  if (kind === 'deadline' || kind === 'priority' || kind === 'scope') return `${deadlineDate(issue)} · ${priorityName(issue)}`;
-  if (kind === 'stale') {
-    const last = issueLastActivityMs(issue);
-    return last == null ? 'нет даты активности' : `активность ${new Date(last).toLocaleDateString('ru-RU')}`;
-  }
-  return `нет ${missingRoles(issue).join(', ')}`;
 }
 
 function toggleValue<T extends string>(list: T[], value: T): T[] {
@@ -660,8 +739,8 @@ export function BoardWidgets(props: {
                         >
                           {issue.key}
                         </a>
-                        <InstantTip text={issue.summary} className="min-w-0 flex-1">
-                          <span className="block truncate text-slate-700">{issue.summary}</span>
+                        <InstantTip text={issue.summary} className="min-w-0 flex-1 cursor-default">
+                          <span className="block cursor-default truncate text-slate-700">{issue.summary}</span>
                         </InstantTip>
                         <button
                           type="button"
@@ -672,7 +751,7 @@ export function BoardWidgets(props: {
                           <CrosshairIcon className="h-3 w-3" />
                         </button>
                       </div>
-                      <div className="truncate pl-2 text-[10px] text-slate-400">{widgetReason(issue, kind)}</div>
+                      <WidgetMeta issue={issue} kind={kind} />
                     </li>
                   ))}
                 </ul>
