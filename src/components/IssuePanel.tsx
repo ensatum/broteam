@@ -889,11 +889,11 @@ export default function IssuePanel(props: Props) {
             >
               {header}
               <div className="px-2 py-1.5">
-                <div className="flex items-stretch gap-1.5">
-                  <div className="w-44 shrink-0 leading-snug">
-                    <div className="text-[10px] text-slate-500">Создано: {createdLabel(issue) || '—'}</div>
-                    <div className="mt-0.5 text-[10px] text-slate-500">
-                      {issue.daysInStatus != null ? formatDays(issue.daysInStatus) : ''}
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1 leading-snug">
+                    <div className="text-[10px] text-slate-500">
+                      Создано: {createdLabel(issue) || '—'}
+                      {issue.daysInStatus != null ? ` · ${formatDays(issue.daysInStatus)}` : ''}
                     </div>
                     <IssuePeopleLines
                       issue={issue}
@@ -906,36 +906,37 @@ export default function IssuePanel(props: Props) {
                   <div className="max-w-[40%] shrink-0 self-center px-1 text-center text-[1.5em] font-bold leading-tight text-slate-800">
                     {issueStatusName(issue, col)}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    {shownChange && (
-                      <ChangeBadge
-                        inline
-                        text={shownChange.text}
-                        at={shownChange.at}
-                        actor={resolvePersonDisplayName(issue.updatedByMatchKeys, issue.updatedByDisplay, people) || ''}
-                        rawActor={issue.updatedByDisplay}
-                        seen={!freshChange}
-                        expanded
-                        onDismiss={acknowledge}
-                        onOpen={openFromBadge}
-                      />
-                    )}
-                    <IssueStory
-                      issueKey={issue.key}
-                      issue={issue}
-                      readOnly={props.readOnly}
-                      columns={props.columns}
-                      boardLocalId={props.boardLocalId ?? null}
-                      personId={props.hoursPersonId ?? null}
-                      personRole={props.hoursPersonRole ?? null}
-                      sprints={
-                        props.summaryRows?.find((row) => row.key === issue.key)?.sprints ||
-                        (issue.sprintName ? [issue.sprintName] : [])
-                      }
-                      onLoadHours={props.onLoadHours}
+                  <div className="min-w-0 flex-1" />
+                </div>
+                {shownChange && (
+                  <div className="mt-1.5">
+                    <ChangeBadge
+                      inline
+                      text={shownChange.text}
+                      at={shownChange.at}
+                      actor={resolvePersonDisplayName(issue.updatedByMatchKeys, issue.updatedByDisplay, people) || ''}
+                      rawActor={issue.updatedByDisplay}
+                      seen={!freshChange}
+                      expanded
+                      onDismiss={acknowledge}
+                      onOpen={openFromBadge}
                     />
                   </div>
-                </div>
+                )}
+                <IssueStory
+                  issueKey={issue.key}
+                  issue={issue}
+                  readOnly={props.readOnly}
+                  columns={props.columns}
+                  boardLocalId={props.boardLocalId ?? null}
+                  personId={props.hoursPersonId ?? null}
+                  personRole={props.hoursPersonRole ?? null}
+                  sprints={
+                    props.summaryRows?.find((row) => row.key === issue.key)?.sprints ||
+                    (issue.sprintName ? [issue.sprintName] : [])
+                  }
+                  onLoadHours={props.onLoadHours}
+                />
               </div>
               {(editingInlineNote || hasNote) && (
                 <SummaryNote
