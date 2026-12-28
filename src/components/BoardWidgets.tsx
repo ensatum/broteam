@@ -92,6 +92,20 @@ function widgetTitle(kind: WidgetKind, prefs: WidgetPrefs): string {
   return prefs.title.trim() || TITLES[kind];
 }
 
+function epicKeysOf(items: EpicRef[]): Set<string> {
+  const keys = new Set<string>();
+  for (const item of items) {
+    const key = item.epicKey?.trim();
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+function epicsCurrentBoardFirst(items: EpicRef[], currentKeys: Set<string>) {
+  const options = epicOptions(items);
+  return [...options.filter((epic) => currentKeys.has(epic.key)), ...options.filter((epic) => !currentKeys.has(epic.key))];
+}
+
 function matrixEpicRefs(matrix: BoardMatrix): Array<{ epicKey?: string | null; epicDisplay?: string | null }> {
   const items: Array<{ epicKey?: string | null; epicDisplay?: string | null }> = [];
   const seen = new Set<string>();
@@ -268,6 +282,7 @@ function fillSlot(count: number, index: number): string {
 export function BoardWidgets(props: {
   issues: TrackerIssue[];
   boards?: SavedBoard[];
+  activeBoardId?: number | null;
   fill?: boolean;
   columnOf: (issue: TrackerIssue) => { color: string; title: string };
   onPick: (issue: TrackerIssue) => void;
@@ -279,7 +294,7 @@ export function BoardWidgets(props: {
   const [order, setOrder] = useState<WidgetKind[]>(loadOrder);
   const [scopeHidden, setScopeHidden] = useState(loadHidden);
   const [prefs, setPrefs] = useState<Record<WidgetKind, WidgetPrefs>>(loadPrefs);
-  const [boardEpics, setBoardEpics] = useState(() => epicOptions(props.issues));
+  const [boardEpics, setBoardEpics] = useState(() => epicsCurrentBoardFirst(props.issues, epicKeysOf(props.issues)));
   const epics = boardEpics;
   const priorities = useMemo(() => {
     const byKey = new Map<string, { key: string; label: string; order: number }>();
@@ -331,26 +346,30 @@ export function BoardWidgets(props: {
   }
 
   useEffect(() => {
+    const currentItems: EpicRef[] = [...props.issues];
     if (!settingsKind) {
-      setBoardEpics(epicOptions(props.issues));
+      setBoardEpics(epicsCurrentBoardFirst(currentItems, epicKeysOf(currentItems)));
       return;
     }
     let cancelled = false;
     const boards = (props.boards || []).filter((board) => board.enabled && board.id > 0);
-    setBoardEpics(epicOptions(props.issues));
+    setBoardEpics(epicsCurrentBoardFirst(currentItems, epicKeysOf(currentItems)));
     void (async () => {
       const items: EpicRef[] = [...props.issues];
       for (const board of boards) {
         const matrix = await window.api.getLastBoard(board.id);
         if (cancelled) return;
-        if (matrix) items.push(...matrixEpicRefs(matrix));
+        if (!matrix) continue;
+        const refs = matrixEpicRefs(matrix);
+        items.push(...refs);
+        if (props.activeBoardId != null && board.id === props.activeBoardId) currentItems.push(...refs);
       }
-      if (!cancelled) setBoardEpics(epicOptions(items));
+      if (!cancelled) setBoardEpics(epicsCurrentBoardFirst(items, epicKeysOf(currentItems)));
     })();
     return () => {
       cancelled = true;
     };
-  }, [settingsKind, props.issues, props.boards]);
+  }, [settingsKind, props.issues, props.boards, props.activeBoardId]);
 
   function applySettings() {
     if (!settingsKind) return;
