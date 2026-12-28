@@ -10,6 +10,7 @@ import type {
 } from '@shared/types';
 import { OTHERS_ROW_ID, UNASSIGNED_ROW_ID } from '@shared/types';
 import { reflowMatrix } from '@shared/reflowMatrix';
+import { columnForStatus } from '@shared/boardColumns';
 import { groupHeaderCells, groupStatusKey, moveGroupBefore, placeColumn, tableSlots } from '@shared/columnGroups';
 import { emptyBoardLibrary, templateCaption } from '@shared/boardLibrary';
 import { developerToneHex, darkenHex, hexTint, trackerBoardUrl } from '@shared/types';
@@ -759,7 +760,6 @@ export default function BoardPage(props: Props) {
   const [summaryRunning, setSummaryRunning] = useState(false);
   const [summaryStartedAt, setSummaryStartedAt] = useState<string | null>(null);
   const [summaryDurationMs, setSummaryDurationMs] = useState<number | null>(null);
-  const [summaryNow, setSummaryNow] = useState(() => Date.now());
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [consoleHeight, setConsoleHeight] = useState(220);
   const [filterGroupOpen, setFilterGroupOpen] = useState(initialLeft.groups);
@@ -2631,13 +2631,6 @@ export default function BoardPage(props: Props) {
     selectAllTasks();
   }, [summaryMode, matrix]);
 
-  useEffect(() => {
-    if (!summaryRunning) return;
-    setSummaryNow(Date.now());
-    const id = window.setInterval(() => setSummaryNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [summaryRunning]);
-
   function chooseBoardScope(scope: BoardScope) {
     showWorkBusy();
     window.setTimeout(() => {
@@ -4373,31 +4366,26 @@ export default function BoardPage(props: Props) {
                 period={summaryPeriod}
                 coverage={null}
                 onChange={setSummaryPeriod}
+                onView={() => setSummaryCmd({ kind: 'view', n: Date.now() })}
                 onFetch={() => setSummaryCmd({ kind: 'build', n: Date.now() })}
               />
-              <button
-                type="button"
-                className="h-6 rounded border border-slate-300 bg-white px-1.5 text-slate-700"
-                onClick={() => setSummaryCmd({ kind: 'view', n: Date.now() })}
-              >
-                Посмотреть
-              </button>
-              <button
-                type="button"
-                className="h-6 rounded border border-emerald-600 bg-emerald-600 px-1.5 font-medium text-white"
-                onClick={() => setSummaryCmd({ kind: 'build', n: Date.now() })}
-              >
-                Сформировать
-              </button>
-              <span className="text-slate-500">
-                {summaryRunning && summaryStartedAt
-                  ? `сбор с ${new Date(summaryStartedAt).toLocaleTimeString('ru-RU')}, идёт ${formatDuration(summaryNow - Date.parse(summaryStartedAt))}`
-                  : summaryFormedAt
-                    ? `собрана ${new Date(summaryFormedAt).toLocaleString('ru-RU')}${
-                        summaryDurationMs != null ? `, за ${formatDuration(summaryDurationMs)}` : ''
-                      }`
-                    : 'не собрана'}
-              </span>
+              {summaryRunning && summaryStartedAt ? (
+                <span className="text-slate-500">
+                  собирается с {new Date(summaryStartedAt).toLocaleString('ru-RU')}
+                </span>
+              ) : summaryFormedAt ? (
+                <InstantTip
+                  text={
+                    summaryDurationMs != null && summaryDurationMs > 0
+                      ? `собрана за ${formatDuration(summaryDurationMs)}`
+                      : `собрана ${new Date(summaryFormedAt).toLocaleString('ru-RU')}`
+                  }
+                >
+                  <span className="text-slate-500">готово</span>
+                </InstantTip>
+              ) : (
+                <span className="text-slate-500">не собрана</span>
+              )}
               <button
                 type="button"
                 aria-pressed={summaryActivity}
@@ -5372,7 +5360,20 @@ export default function BoardPage(props: Props) {
                 return hit(issue.authorDisplay) || hit(issue.assigneeDisplay) || hit(issue.reviewerDisplay) || hit(issue.qaDisplay);
               })}
               fill={!tableShown}
-              colorOf={(issue) => columns.find((column) => column.statusKey === issue.statusKey)?.color || '#94a3b8'}
+              columnOf={(issue) => {
+                const column =
+                  columnForStatus(columns, issue.statusKey) ||
+                  columnForStatus(
+                    props.columns.filter(
+                      (item) => props.activeBoardId == null || item.boardLocalId === props.activeBoardId,
+                    ),
+                    issue.statusKey,
+                  );
+                return {
+                  color: column?.color || '#94a3b8',
+                  title: column?.alias || column?.columnName || column?.statusDisplay || issue.statusDisplay || issue.statusKey,
+                };
+              }}
               onPick={(issue) => pickIssueFromWidget(issue)}
             />
           )}

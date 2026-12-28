@@ -17,7 +17,7 @@ import { darkenHex, hexTint } from '@shared/types';
 export type WidgetKind = 'deadline' | 'priority' | 'stale' | 'scope' | 'roles';
 type SortKey = 'epic' | 'priority' | 'deadline' | 'status';
 
-type WidgetIssue = TrackerIssue & { statusColor?: string };
+type WidgetIssue = TrackerIssue & { statusColor?: string; statusTitle?: string };
 
 type WidgetPrefs = {
   epics: string[];
@@ -198,7 +198,7 @@ function compareIssues(a: TrackerIssue, b: TrackerIssue, sorts: SortKey[]): numb
 export function collectWidgetIssues(
   issues: TrackerIssue[],
   kind: WidgetKind,
-  colorOf: (issue: TrackerIssue) => string,
+  columnOf: (issue: TrackerIssue) => { color: string; title: string },
   prefs: WidgetPrefs,
 ): WidgetIssue[] {
   const allowClosed = prefs.statusTypes.includes('done') || prefs.statusTypes.includes('cancelled');
@@ -217,7 +217,10 @@ export function collectWidgetIssues(
   return matched
     .slice()
     .sort((a, b) => compareIssues(a, b, prefs.sorts))
-    .map((issue) => ({ ...issue, statusColor: colorOf(issue) }));
+    .map((issue) => {
+      const column = columnOf(issue);
+      return { ...issue, statusColor: column.color, statusTitle: column.title };
+    });
 }
 
 function widgetReason(issue: TrackerIssue, kind: WidgetKind): string {
@@ -243,7 +246,7 @@ function fillSlot(count: number, index: number): string {
 export function BoardWidgets(props: {
   issues: TrackerIssue[];
   fill?: boolean;
-  colorOf: (issue: TrackerIssue) => string;
+  columnOf: (issue: TrackerIssue) => { color: string; title: string };
   onPick: (issue: TrackerIssue) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -325,7 +328,7 @@ export function BoardWidgets(props: {
         }`}
       >
         {visible.map((kind, index) => {
-          const rows = collectWidgetIssues(props.issues, kind, props.colorOf, prefs[kind]);
+          const rows = collectWidgetIssues(props.issues, kind, props.columnOf, prefs[kind]);
           const hidden = kind === 'scope' && scopeHidden;
           const settingsOpen = settingsKind === kind;
           const color = settingsOpen ? draft.color : prefs[kind].color;
@@ -534,11 +537,15 @@ export function BoardWidgets(props: {
                   {rows.slice(0, prefs[kind].limit).map((issue) => (
                     <li key={issue.key} className="flex flex-col py-0.5 text-[12px]">
                       <div className="flex h-5 items-center gap-1">
-                        <span
-                          className="h-3 w-1 shrink-0 rounded-sm"
-                          style={{ background: issue.statusColor || '#94a3b8' }}
-                          aria-hidden
-                        />
+                        <InstantTip
+                          text={issue.statusTitle || issue.statusDisplay || issue.statusKey}
+                          className="inline-flex h-3 w-1 shrink-0"
+                        >
+                          <span
+                            className="h-full w-full rounded-sm"
+                            style={{ background: issue.statusColor || '#94a3b8' }}
+                          />
+                        </InstantTip>
                         <a
                           href={issue.url}
                           className="shrink-0 font-medium text-sky-700 hover:underline"

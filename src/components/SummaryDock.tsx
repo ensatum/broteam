@@ -947,6 +947,7 @@ export function PeriodField(props: {
   period: SummaryPeriod;
   coverage: { from: string; to: string; complete: boolean } | null;
   onChange: (period: SummaryPeriod) => void;
+  onView?: (period: SummaryPeriod) => void;
   onFetch: (period: SummaryPeriod) => void;
   disabled?: boolean;
 }) {
@@ -1000,6 +1001,7 @@ export function PeriodField(props: {
           onView={(period) => {
             props.onChange(period);
             setOpen(false);
+            props.onView?.(period);
           }}
           onFetch={(period) => {
             props.onChange(period);
