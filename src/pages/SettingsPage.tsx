@@ -130,9 +130,8 @@ type Props = {
   onReloadAll?: () => void;
   onError: (msg: string | null) => void;
   autoRefreshMinutes: number;
-  autoSaveTime: string;
   workSchedule: WorkSchedule;
-  onScheduleSave: (value: { minutes: number; autoSaveTime: string; schedule: WorkSchedule }) => void;
+  onScheduleSave: (value: { minutes: number; schedule: WorkSchedule }) => void;
   initialSection?: SettingsTab;
   onLeaveReady?: (guard: (() => Promise<boolean>) | null) => void;
 };
@@ -1701,7 +1700,6 @@ export default function SettingsPage(props: Props) {
           document.body,
         )}
       <SchedulePanel
-        autoSaveTime={props.autoSaveTime}
         minutes={props.autoRefreshMinutes}
         schedule={props.workSchedule}
         busy={busy}
@@ -2498,42 +2496,29 @@ const WEEKDAYS: Array<{ id: number; label: string }> = [
 ];
 
 function SchedulePanel(props: {
-  autoSaveTime: string;
   minutes: number;
   schedule: WorkSchedule;
   busy: boolean;
-  onSave: (value: { minutes: number; autoSaveTime: string; schedule: WorkSchedule }) => void;
+  onSave: (value: { minutes: number; schedule: WorkSchedule }) => void;
 }) {
   const savedKey = JSON.stringify({
-    autoSaveTime: props.autoSaveTime,
     minutes: props.minutes,
     schedule: props.schedule,
   });
   const [draft, setDraft] = useState({
-    autoSaveTime: props.autoSaveTime,
     minutes: props.minutes,
     schedule: props.schedule,
   });
   useEffect(() => {
     setDraft({
-      autoSaveTime: props.autoSaveTime,
       minutes: props.minutes,
       schedule: props.schedule,
     });
-  }, [savedKey, props.autoSaveTime, props.minutes, props.schedule]);
+  }, [savedKey, props.minutes, props.schedule]);
   const dirty = JSON.stringify(draft) !== savedKey;
   const schedule = draft.schedule;
   return (
-    <SettingsSection title="Автосохранение и автообновление">
-      <label className="flex items-center gap-2 text-sm text-slate-700">
-        Автосохранение
-        <input
-          type="time"
-          className="h-8 rounded border border-slate-300 px-2 text-sm"
-          value={draft.autoSaveTime}
-          onChange={(event) => setDraft({ ...draft, autoSaveTime: event.target.value || '12:00' })}
-        />
-      </label>
+    <SettingsSection title="Автообновление">
       <label className="flex items-center gap-2 text-sm text-slate-700">
         Интервал автообновления, мин
         <input
@@ -2619,7 +2604,6 @@ function SchedulePanel(props: {
         onSave={() => props.onSave(draft)}
         onCancel={() =>
           setDraft({
-            autoSaveTime: props.autoSaveTime,
             minutes: props.minutes,
             schedule: props.schedule,
           })

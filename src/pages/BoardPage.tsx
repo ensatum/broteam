@@ -3273,7 +3273,6 @@ export default function BoardPage(props: Props) {
             setRightTool(open ? 'drafts' : 'off');
             if (open) setIssuesOpen(false);
           }}
-          summaryPanel={summaryPanel}
           onResizeStart={startPanelResize}
           onError={props.onError}
           onSnapshotContentChange={props.onSnapshotContentChange}
@@ -3282,7 +3281,7 @@ export default function BoardPage(props: Props) {
         />
       </div>
       <ConsoleDock open={consoleOpen} height={consoleHeight} onHeight={setConsoleHeight} />
-      {summaryMode && summaryPanel ? <div className="hidden">{summaryPanel}</div> : null}
+      {summaryPanel ? <div className="hidden">{summaryPanel}</div> : null}
       </div>
     );
   }
@@ -3650,8 +3649,98 @@ export default function BoardPage(props: Props) {
   ];
   /** Name col: compact + ellipsis (no wrap). */
   const nameColW = 'w-[9.75rem] min-w-[9.75rem]';
+  const summaryBar = summaryMode ? (
+    <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700">
+      <span className="font-semibold text-slate-900">Сводка</span>
+      <PeriodField
+        period={summaryPeriod}
+        coverage={null}
+        onChange={setSummaryPeriod}
+        onView={() => setSummaryCmd({ kind: 'view', n: Date.now() })}
+        onFetch={() => setSummaryCmd({ kind: 'build', n: Date.now() })}
+      />
+      {summaryRunning && summaryStartedAt ? (
+        <span className="text-slate-500">
+          собирается с {new Date(summaryStartedAt).toLocaleString('ru-RU')}
+        </span>
+      ) : summaryFormedAt ? (
+        <InstantTip
+          text={
+            summaryDurationMs != null && summaryDurationMs > 0
+              ? `собрана за ${formatDuration(summaryDurationMs)}`
+              : `собрана ${new Date(summaryFormedAt).toLocaleString('ru-RU')}`
+          }
+        >
+          <span className="text-slate-500">готово</span>
+        </InstantTip>
+      ) : (
+        <span className="text-slate-500">не собрана</span>
+      )}
+      <button
+        type="button"
+        aria-pressed={summaryActivity}
+        className={`h-6 rounded px-1.5 ${summaryActivity ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
+        onClick={() => setSummaryActivity((on) => !on)}
+      >
+        Активность
+      </button>
+      <button
+        type="button"
+        aria-pressed={summaryPlans}
+        className={`h-6 rounded px-1.5 ${summaryPlans ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
+        onClick={() => setSummaryPlans((on) => !on)}
+      >
+        Цели
+      </button>
+      {summaryPersonId != null && (
+        <button
+          type="button"
+          aria-pressed={summaryIndirect || heldBasket === 'indirect'}
+          className={`h-6 rounded px-1.5 ${
+            summaryIndirect || heldBasket === 'indirect'
+              ? 'bg-sky-700 text-white'
+              : 'border border-slate-300 bg-white text-slate-700'
+          }`}
+          onClick={() => {
+            const on = summaryIndirect || heldBasket === 'indirect';
+            setHeldBasket((held) => (held === 'indirect' ? null : held));
+            setSummaryIndirect(!on);
+          }}
+        >
+          Косвенно
+        </button>
+      )}
+      {summaryPersonId != null && (
+        <button
+          type="button"
+          aria-pressed={summaryOther || heldBasket === 'other'}
+          className={`h-6 rounded px-1.5 ${
+            summaryOther || heldBasket === 'other'
+              ? 'bg-sky-700 text-white'
+              : 'border border-slate-300 bg-white text-slate-700'
+          }`}
+          onClick={() => {
+            const on = summaryOther || heldBasket === 'other';
+            setHeldBasket((held) => (held === 'other' ? null : held));
+            setSummaryOther(!on);
+          }}
+        >
+          Прочее
+        </button>
+      )}
+      <button
+        type="button"
+        title="Выключить сводку"
+        className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded text-slate-500 hover:bg-slate-200 hover:text-slate-700"
+        onClick={() => setSummaryMode(false)}
+      >
+        <XIcon className="h-3 w-3" />
+      </button>
+    </div>
+  ) : null;
   const tasksDock = paintStage === 'list' || paintStage === 'summary' ? (
     <TasksDock
+      summaryBar={summaryBar}
       selection={selection}
       groupName={
         selection?.statusKey?.startsWith('group:')
@@ -4354,95 +4443,6 @@ export default function BoardPage(props: Props) {
                 title="Показать всех"
                 className="ml-auto inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-sky-800 hover:bg-sky-100"
                 onClick={() => setSummaryPersonId(null)}
-              >
-                <XIcon className="h-3 w-3" />
-              </button>
-            </div>
-          )}
-          {summaryMode && (
-            <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-950">
-              <span className="font-semibold">Сводка</span>
-              <PeriodField
-                period={summaryPeriod}
-                coverage={null}
-                onChange={setSummaryPeriod}
-                onView={() => setSummaryCmd({ kind: 'view', n: Date.now() })}
-                onFetch={() => setSummaryCmd({ kind: 'build', n: Date.now() })}
-              />
-              {summaryRunning && summaryStartedAt ? (
-                <span className="text-slate-500">
-                  собирается с {new Date(summaryStartedAt).toLocaleString('ru-RU')}
-                </span>
-              ) : summaryFormedAt ? (
-                <InstantTip
-                  text={
-                    summaryDurationMs != null && summaryDurationMs > 0
-                      ? `собрана за ${formatDuration(summaryDurationMs)}`
-                      : `собрана ${new Date(summaryFormedAt).toLocaleString('ru-RU')}`
-                  }
-                >
-                  <span className="text-slate-500">готово</span>
-                </InstantTip>
-              ) : (
-                <span className="text-slate-500">не собрана</span>
-              )}
-              <button
-                type="button"
-                aria-pressed={summaryActivity}
-                className={`h-6 rounded px-1.5 ${summaryActivity ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
-                onClick={() => setSummaryActivity((on) => !on)}
-              >
-                Активность
-              </button>
-              <button
-                type="button"
-                aria-pressed={summaryPlans}
-                className={`h-6 rounded px-1.5 ${summaryPlans ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
-                onClick={() => setSummaryPlans((on) => !on)}
-              >
-                Цели
-              </button>
-              {summaryPersonId != null && (
-                <button
-                  type="button"
-                  aria-pressed={summaryIndirect || heldBasket === 'indirect'}
-                  className={`h-6 rounded px-1.5 ${
-                    summaryIndirect || heldBasket === 'indirect'
-                      ? 'bg-sky-700 text-white'
-                      : 'border border-slate-300 bg-white text-slate-700'
-                  }`}
-                  onClick={() => {
-                    const on = summaryIndirect || heldBasket === 'indirect';
-                    setHeldBasket((held) => (held === 'indirect' ? null : held));
-                    setSummaryIndirect(!on);
-                  }}
-                >
-                  Косвенно
-                </button>
-              )}
-              {summaryPersonId != null && (
-                <button
-                  type="button"
-                  aria-pressed={summaryOther || heldBasket === 'other'}
-                  className={`h-6 rounded px-1.5 ${
-                    summaryOther || heldBasket === 'other'
-                      ? 'bg-sky-700 text-white'
-                      : 'border border-slate-300 bg-white text-slate-700'
-                  }`}
-                  onClick={() => {
-                    const on = summaryOther || heldBasket === 'other';
-                    setHeldBasket((held) => (held === 'other' ? null : held));
-                    setSummaryOther(!on);
-                  }}
-                >
-                  Прочее
-                </button>
-              )}
-              <button
-                type="button"
-                title="Выключить сводку"
-                className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded text-amber-900 hover:bg-amber-100"
-                onClick={() => setSummaryMode(false)}
               >
                 <XIcon className="h-3 w-3" />
               </button>
@@ -5410,14 +5410,13 @@ export default function BoardPage(props: Props) {
           onResizeStart={startPanelResize}
           onError={props.onError}
           onSnapshotContentChange={props.onSnapshotContentChange}
-          summaryPanel={summaryPanel}
           listPanel={tasksDock}
           consoleOpen={consoleOpen}
           onToggleConsole={() => setConsoleOpen((open) => !open)}
         />
       </div>
       <ConsoleDock open={consoleOpen} height={consoleHeight} onHeight={setConsoleHeight} />
-      {summaryMode && summaryPanel ? <div className="hidden">{summaryPanel}</div> : null}
+      {summaryPanel ? <div className="hidden">{summaryPanel}</div> : null}
       </div>
     </>
   );
@@ -5571,6 +5570,7 @@ function uniqueIssueCount(
 }
 
 function TasksDock(props: {
+  summaryBar?: ReactNode;
   selection: CellSelection | null;
   groupName?: string;
   issues: TrackerIssue[];
@@ -5857,6 +5857,7 @@ function TasksDock(props: {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+      {props.summaryBar}
       {filterBar}
       <div className="flex min-h-0 flex-1 flex-col">
         {showingTodos && props.selection?.developerId != null ? (

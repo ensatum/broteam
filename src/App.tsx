@@ -14,21 +14,15 @@ import type { BoardHeaderModel } from './pages/BoardPage';
 import { MenuIcon, RefreshIcon, ToggleLeftIcon, ToggleRightIcon, TrashIcon } from './components/Icons';
 import { InstantTip, InstantTitleLayer } from './components/InstantTip';
 import {
-  autoSaveStamp,
   loadAutoRefresh,
   loadAutoRefreshMinutes,
-  loadAutoSaveStamp,
-  loadAutoSaveTime,
   loadWorkSchedule,
   refreshDelayMs,
   saveAutoRefresh,
   saveAutoRefreshMinutes,
-  saveAutoSaveStamp,
-  saveAutoSaveTime,
   saveWorkSchedule,
   type WorkSchedule,
 } from './autoRefresh';
-import { defaultSummaryPeriod } from '@shared/summary';
 import { changeStillOpen } from '@shared/issueChanges';
 import { invalidateIssueStories } from './issueStoryCache';
 import { revealContentFade, setApiCount, startContentFade } from './contentFade';
@@ -58,7 +52,6 @@ export default function App() {
   const runsRef = useRef<HTMLDivElement>(null);
   const [autoRefresh, setAutoRefresh] = useState(loadAutoRefresh);
   const [autoMinutes, setAutoMinutes] = useState(loadAutoRefreshMinutes);
-  const [autoSaveTime, setAutoSaveTime] = useState(loadAutoSaveTime);
   const [workSchedule, setWorkSchedule] = useState<WorkSchedule>(loadWorkSchedule);
   const [lastRefreshAt, setLastRefreshAt] = useState<number | null>(null);
   const [connection, setConnection] = useState<TrackerConnection>(DEFAULT_CONNECTION);
@@ -116,7 +109,6 @@ export default function App() {
     settingsLeave.current = guard;
   }, []);
   const refreshLock = useRef(false);
-  const summarySaveLock = useRef(false);
 
   const loadSettings = useCallback(async () => {
     const [conn, boardCfg, devs, cols, savedGroups, savedBoards, activeId, last] = await Promise.all([
@@ -349,64 +341,6 @@ export default function App() {
     }, wait);
     return () => window.clearTimeout(timer);
   }, [ready, bootDone, autoRefresh, autoMinutes, workSchedule, lastRefreshAt, matrix?.fetchedAt, refreshingBoardId, refreshBoard]);
-
-  useEffect(() => {
-    if (!ready || !bootDone) return;
-    const tick = async () => {
-      if (summarySaveLock.current || refreshLock.current || refreshingBoardId != null) return;
-      const now = new Date();
-      const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      if (clock < autoSaveTime) return;
-      const date = todayIso();
-      const stamp = autoSaveStamp(date, autoSaveTime);
-      if (loadAutoSaveStamp() === stamp) return;
-      const enabled = boards.filter((item) => item.enabled && item.id > 0);
-      if (!enabled.length) return;
-      summarySaveLock.current = true;
-      try {
-        const anchor = enabled.find((item) => item.id === activeBoardId) || enabled[0];
-        const report = await window.api.buildSummary({
-          boardLocalId: anchor.id,
-          trackerBoardId: anchor.trackerBoardId,
-          queueKey: anchor.queueKey,
-          participant: null,
-          period: defaultSummaryPeriod(now),
-          boards: enabled.map((item) => ({
-            boardLocalId: item.id,
-            trackerBoardId: item.trackerBoardId,
-            queueKey: item.queueKey,
-            name: item.name,
-            alias: item.alias || '',
-          })),
-          columns: columns
-            .filter((column) => column.enabled)
-            .map((column) => ({
-              statusKey: column.statusKey,
-              alias: column.alias,
-              statusDisplay: column.statusDisplay,
-              columnName: column.columnName,
-              duty: column.duty,
-              ownerRole: column.ownerRole,
-              boardLocalId: column.boardLocalId,
-              sourceStatuses: column.sourceStatuses,
-            })),
-        });
-        if (report) saveAutoSaveStamp(stamp);
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        if (message.includes('Запросы остановлены')) {
-          saveAutoSaveStamp(stamp);
-          return;
-        }
-        sessionLog('error', 'auto-save', { error: message });
-      } finally {
-        summarySaveLock.current = false;
-      }
-    };
-    void tick();
-    const timer = window.setInterval(() => void tick(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [ready, bootDone, autoSaveTime, boards, columns, activeBoardId, refreshingBoardId]);
 
   const setupKind = !connection.token
     ? 'integration'
@@ -754,13 +688,10 @@ export default function App() {
             onReloadAll={() => void loadSettings()}
             onError={setError}
             autoRefreshMinutes={autoMinutes}
-            autoSaveTime={autoSaveTime}
             workSchedule={workSchedule}
             onScheduleSave={(value) => {
               setAutoMinutes(value.minutes);
               saveAutoRefreshMinutes(value.minutes);
-              setAutoSaveTime(value.autoSaveTime);
-              saveAutoSaveTime(value.autoSaveTime);
               setWorkSchedule(value.schedule);
               saveWorkSchedule(value.schedule);
             }}

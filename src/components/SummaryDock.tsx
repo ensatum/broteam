@@ -73,6 +73,8 @@ const SORTS: Array<{ key: SummarySortKey; label: string }> = [
   { key: 'summary', label: 'Название' },
 ];
 
+let handledSummaryCommand = 0;
+
 const RANGE_PRESETS: Array<{
   id: string;
   label: string;
@@ -355,6 +357,8 @@ export default function SummaryDock(props: {
 
   useEffect(() => {
     if (!props.command) return;
+    if (handledSummaryCommand === props.command.n) return;
+    handledSummaryCommand = props.command.n;
     if (props.command.kind === 'build') void build(props.period);
     // view is handled by the period effect
     // eslint-disable-next-line react-hooks/exhaustive-deps
