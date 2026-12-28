@@ -13,8 +13,10 @@ import {
   cellMissingBadges,
   formatDays,
   formatIssueDeadlineTitle,
+  isIssueStale,
   issueDeadlineTone,
   issueIsBoardDone,
+  issueLastActivityMs,
 } from '@shared/columnMeta';
 import {
   IconActionButton,
@@ -745,6 +747,8 @@ export default function IssuePanel(props: Props) {
           const change = props.changeByKey?.get(issue.key);
           const freshChange = change && change.seen === false ? change : null;
           const shownChange = change || trackerLastChange(issue);
+          const dueLabel = deadlineLabel(issue);
+          const idleLabel = staleDaysLabel(issue);
           const acknowledge = () => {
             if (!freshChange) return;
             props.onDismissChange?.(issue.key);
@@ -891,10 +895,6 @@ export default function IssuePanel(props: Props) {
               <div className="px-2 py-1.5">
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1 leading-snug">
-                    <div className="text-[10px] text-slate-500">
-                      Создано: {createdLabel(issue) || '—'}
-                      {issue.daysInStatus != null ? ` · ${formatDays(issue.daysInStatus)}` : ''}
-                    </div>
                     <IssuePeopleLines
                       issue={issue}
                       people={people}
@@ -903,10 +903,25 @@ export default function IssuePanel(props: Props) {
                       onChange={(role, person) => void assignRole(issue.key, role, person)}
                     />
                   </div>
-                  <div className="max-w-[40%] shrink-0 self-center px-1 text-center text-[1.5em] font-bold leading-tight text-slate-800">
-                    {issueStatusName(issue, col)}
+                  <div className="max-w-[40%] shrink-0 self-center px-1 text-center">
+                    <div className="text-[1.5em] font-bold leading-tight text-slate-800">
+                      {issueStatusName(issue, col)}
+                    </div>
+                    {issue.daysInStatus != null && (
+                      <div className="mt-0.5 text-[10px] font-normal leading-tight text-slate-500">
+                        {issue.daysInStatus === 0 ? 'сегодня' : formatDays(issue.daysInStatus)}
+                      </div>
+                    )}
                   </div>
-                  <div className="min-w-0 flex-1" />
+                  <div className="min-w-0 flex-1 text-right text-[10px] leading-snug text-slate-500">
+                    <div>Создано: {createdLabel(issue) || '—'}</div>
+                    {dueLabel && (
+                      <div className={issueDeadlineTone(issue) === 'overdue' ? 'text-red-600' : ''}>
+                        Срок: {dueLabel}
+                      </div>
+                    )}
+                    {idleLabel && <div>Без активности: {idleLabel}</div>}
+                  </div>
                 </div>
                 {shownChange && (
                   <div className="mt-1.5">
@@ -1357,6 +1372,18 @@ function createdLabel(issue: TrackerIssue): string {
   const date = new Date(issue.createdAt);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleDateString('ru-RU');
+}
+
+function deadlineLabel(issue: TrackerIssue): string {
+  if (!issue.deadline) return '';
+  return issue.deadline.slice(0, 10).split('-').reverse().join('.');
+}
+
+function staleDaysLabel(issue: TrackerIssue): string {
+  if (!isIssueStale(issue)) return '';
+  const last = issueLastActivityMs(issue);
+  if (last == null) return '';
+  return formatDays(Math.max(0, Math.floor((Date.now() - last) / (24 * 60 * 60 * 1000))));
 }
 
 export function NoteEditorPopup(props: {

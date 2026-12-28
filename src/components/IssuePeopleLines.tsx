@@ -11,7 +11,7 @@ export default function IssuePeopleLines(props: {
 }) {
   const { issue } = props;
   return (
-    <div className="mt-0.5 space-y-0 text-[10px] leading-snug">
+    <div className="space-y-0 text-[10px] leading-snug">
       <RoleLine
         role="assignee"
         name={issue.assigneeDisplay}
