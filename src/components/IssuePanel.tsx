@@ -44,6 +44,7 @@ import { QuickComment } from './QuickComment';
 import { SummaryHours, SummaryNote } from './SummaryDock';
 import type { SummaryColumnTime, SummaryRow } from '@shared/summary';
 import { sortIssues, type ListSort } from './ListSort';
+import { SUMMARY_TIER_LABEL, SUMMARY_TIER_ORDER, type SummaryTier } from '@shared/summaryBaskets';
 import { isAboveNormalPriority, priorityMarkTitle } from '@shared/priority';
 import {
   invalidateIssueStories,
@@ -106,6 +107,7 @@ type Props = {
   lineMode?: boolean;
   pickedIssueKey?: string | null;
   summaryKeys?: ReadonlySet<string>;
+  summaryTiers?: ReadonlyMap<string, SummaryTier>;
   boardLocalId?: number | null;
   hoursPersonId?: number | null;
   hoursPersonRole?: Developer['role'] | null;
@@ -358,8 +360,14 @@ export default function IssuePanel(props: Props) {
   }, [epicKey, epicChoices]);
   const filteredIssues = useMemo(() => {
     const matched = epicKey ? listedIssues.filter((issue) => issue.epicKey === epicKey) : listedIssues;
-    return sortIssues(matched, props.listSort, (issue) => issue.createdAt);
-  }, [listedIssues, epicKey, props.listSort]);
+    const sorted = sortIssues(matched, props.listSort, (issue) => issue.createdAt);
+    if (!props.summaryTiers) return sorted;
+    return [...sorted].sort((a, b) => {
+      const left = SUMMARY_TIER_ORDER[props.summaryTiers?.get(a.key) || 'low'];
+      const right = SUMMARY_TIER_ORDER[props.summaryTiers?.get(b.key) || 'low'];
+      return left - right;
+    });
+  }, [listedIssues, epicKey, props.listSort, props.summaryTiers]);
   const personBadges = useMemo(() => {
     if (!roleFilter) return [];
     const counts = new Map<string, number>();
@@ -619,8 +627,16 @@ export default function IssuePanel(props: Props) {
             </button>
           </div>
         )}
-        {!listNotice && paintedIssues.map((issue) => {
+        {!listNotice && paintedIssues.map((issue, index) => {
           const color = colorByStatus[issue.statusKey] || '#64748b';
+          const tier = props.summaryTiers?.get(issue.key);
+          const prevTier = index > 0 ? props.summaryTiers?.get(paintedIssues[index - 1].key) : undefined;
+          const tierHead =
+            tier && tier !== prevTier ? (
+              <div className="px-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                {SUMMARY_TIER_LABEL[tier]}
+              </div>
+            ) : null;
           const col = colByStatus[issue.statusKey];
           const note = props.issueNotes[issue.key] || '';
           const hasNote = Boolean(note.trim());
@@ -811,8 +827,9 @@ export default function IssuePanel(props: Props) {
           );
           if (!expanded) {
             return (
+              <div key={issue.key}>
+              {tierHead}
               <div
-                key={issue.key}
                 className={`overflow-hidden rounded border ${
                   props.pickedIssueKey === issue.key
                     ? 'border-sky-600 ring-1 ring-sky-400'
@@ -875,12 +892,14 @@ export default function IssuePanel(props: Props) {
                 )}
                 {notePopup}
               </div>
+              </div>
             );
           }
 
           return (
+            <div key={issue.key}>
+            {tierHead}
             <div
-              key={issue.key}
               className={`overflow-hidden rounded-md border ${
                 props.pickedIssueKey === issue.key
                   ? 'border-sky-600 ring-1 ring-sky-400'
@@ -972,6 +991,7 @@ export default function IssuePanel(props: Props) {
                 <div className="px-2 pb-1 text-[10px] text-slate-500">{linkedNames.join(', ')}</div>
               )}
               {notePopup}
+            </div>
             </div>
           );
         })}

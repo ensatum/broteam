@@ -34,13 +34,22 @@ import { invalidateIssueStories } from '../issueStoryCache';
 import IssuePanel from '../components/IssuePanel';
 import { PointsSumBadge } from '../components/StoryPointsControl';
 import { LoadTrack } from '../components/LoadTrack';
-import SummaryDock, { PeriodField, summaryCardVisible, summaryHoldBasket } from '../components/SummaryDock';
+import SummaryDock, { PeriodField } from '../components/SummaryDock';
 import { BoardWidgets } from '../components/BoardWidgets';
 import { RunSpinner, stopBoardRefresh } from '../components/ApiRunControls';
 import { InstantTip, showTitleIfCut } from '../components/InstantTip';
 import { ConsoleDock } from '../components/ConsoleDock';
 import { attachFadeHost, fadeThen, hideWorkBusy, reapplyFade, showWorkBusy } from '../contentFade';
 import { defaultSummaryPeriod, type SummaryPeriod, type SummaryRow } from '@shared/summary';
+import {
+  dailyGoldFresh,
+  goldRemainMs,
+  isActivityIssue,
+  isGoalIssue,
+  isGoldIssue,
+  isIndirectIssue,
+  summaryTier,
+} from '@shared/summaryBaskets';
 import TodoPanel from '../components/TodoPanel';
 import {
   ClipboardIcon,
@@ -746,11 +755,12 @@ export default function BoardPage(props: Props) {
   const [listLines, setListLines] = useState<'one' | 'two'>(() => loadListLines());
   const [pickedIssueKey, setPickedIssueKey] = useState<string | null>(null);
   const [summaryRows, setSummaryRows] = useState<SummaryRow[]>([]);
-  const [summaryActivity, setSummaryActivity] = useState(true);
+  const [summaryList, setSummaryList] = useState(false);
+  const [summaryActivity, setSummaryActivity] = useState(false);
   const [summaryPlans, setSummaryPlans] = useState(true);
   const [summaryIndirect, setSummaryIndirect] = useState(false);
-  const [summaryOther, setSummaryOther] = useState(false);
-  const [heldBasket, setHeldBasket] = useState<'indirect' | 'other' | null>(null);
+  const [goldNow, setGoldNow] = useState(() => Date.now());
+  const summaryFormedOnce = useRef(false);
   const summarySelectOnce = useRef(false);
   const summaryOpen = summaryMode;
   const draftsOpen = rightTool === 'drafts';
@@ -2040,22 +2050,11 @@ export default function BoardPage(props: Props) {
         setRightTool('off');
         setPickedIssueKey(issue.key);
         setHighlightIssueKey(issue.key);
-        if (summaryMode && summaryFormedAt) {
-          const row = summaryRows.find((item) => item.key === issue.key);
-          const person = props.participants.find((item) => item.id === summaryPersonId) || null;
-          const people = props.participants.filter((item) => item.summary && !item.hidden);
-          setHeldBasket(
-            row
-              ? summaryHoldBasket(row, person, props.columns, people, {
-                  plans: summaryPlans,
-                  activity: summaryActivity,
-                  indirect: summaryIndirect,
-                  other: summaryOther,
-                })
-              : null,
-          );
-        } else {
-          setHeldBasket(null);
+        if (summaryMode) {
+          setSummaryList(true);
+          setSummaryPlans(false);
+          setSummaryActivity(false);
+          setSummaryIndirect(false);
         }
         setSelection({
           kind: 'issues',
@@ -2073,7 +2072,6 @@ export default function BoardPage(props: Props) {
     setRightTool('off');
     setIssuesOpen(true);
     setPickedIssueKey(null);
-    setHeldBasket(null);
     setSelection(next);
     if (icon === 'clear') {
       if (activeIcon != null) {
@@ -2621,7 +2619,6 @@ export default function BoardPage(props: Props) {
   useEffect(() => {
     if (!summaryMode) {
       summarySelectOnce.current = false;
-      setHeldBasket(null);
       return;
     }
     if (!matrix || summarySelectOnce.current) return;
@@ -2630,6 +2627,57 @@ export default function BoardPage(props: Props) {
     setRightTool('off');
     selectAllTasks();
   }, [summaryMode, matrix]);
+
+  const summaryReady = Boolean(summaryFormedAt) && !summaryRunning;
+
+  useEffect(() => {
+    if (!summaryMode) return;
+    setSummaryList(false);
+    if (summaryReady) {
+      setSummaryActivity(true);
+      setSummaryPlans(false);
+      setSummaryIndirect(false);
+      return;
+    }
+    setSummaryPlans(true);
+    setSummaryActivity(false);
+    setSummaryIndirect(false);
+  }, [summaryMode]);
+
+  useEffect(() => {
+    if (!summaryReady) {
+      summaryFormedOnce.current = false;
+      return;
+    }
+    if (summaryFormedOnce.current) return;
+    summaryFormedOnce.current = true;
+    if (!summaryMode) return;
+    setSummaryList(false);
+    setSummaryActivity(true);
+    setSummaryPlans(false);
+    setSummaryIndirect(false);
+  }, [summaryReady, summaryMode]);
+
+  useEffect(() => {
+    if (summaryPersonId != null) return;
+    setSummaryIndirect(false);
+    if (!summaryList && !summaryPlans && !summaryActivity) {
+      if (summaryReady) setSummaryActivity(true);
+      else setSummaryPlans(true);
+    }
+  }, [summaryPersonId, summaryList, summaryPlans, summaryActivity, summaryReady]);
+
+  useEffect(() => {
+    setGoldNow(Date.now());
+  }, [summaryFormedAt, summaryPeriod]);
+
+  useEffect(() => {
+    if (!dailyGoldFresh(summaryFormedAt, summaryPeriod)) return;
+    const wait = goldRemainMs(summaryFormedAt);
+    if (wait <= 0) return;
+    const id = window.setTimeout(() => setGoldNow(Date.now()), wait + 50);
+    return () => window.clearTimeout(id);
+  }, [summaryFormedAt, summaryPeriod, goldNow]);
 
   function chooseBoardScope(scope: BoardScope) {
     showWorkBusy();
@@ -3542,37 +3590,55 @@ export default function BoardPage(props: Props) {
       : scopedIssues.filter((issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys));
   const summaryPerson = props.participants.find((person) => person.id === summaryPersonId) || null;
   const summaryPeople = props.participants.filter((person) => person.summary && !person.hidden);
-  const summaryFlags = {
-    plans: summaryPlans,
-    activity: summaryActivity,
-    indirect: summaryIndirect || heldBasket === 'indirect',
-    other: summaryOther || heldBasket === 'other',
-  };
   const summaryByKey = new Map(summaryRows.map((row) => [row.key, row]));
-  const listedIssues =
-    summaryMode && summaryFormedAt
-      ? cellListedIssues.filter((issue) => {
-          if (pickedIssueKey && issue.key === pickedIssueKey) return true;
-          const row = summaryByKey.get(issue.key);
-          if (!row) return false;
-          return summaryCardVisible(row, summaryPerson, props.columns, summaryPeople, summaryFlags);
-        })
+  const summaryIssueByKey = new Map<string, TrackerIssue>();
+  if (matrix) {
+    for (const row of matrix.developers) {
+      for (const list of Object.values(row.issuesByColumn)) {
+        for (const issue of list) {
+          if (!summaryIssueByKey.has(issue.key)) summaryIssueByKey.set(issue.key, issue);
+        }
+      }
+    }
+  }
+  const basketMode = summaryMode && !summaryList;
+  const basketSource =
+    basketMode && summaryReady && (summaryActivity || summaryIndirect) ? scopedIssues : cellListedIssues;
+  const listedIssues = basketMode
+    ? basketSource.filter((issue) => {
+        const row = summaryByKey.get(issue.key);
+        if (
+          summaryPlans &&
+          isGoalIssue(issue, summaryPerson, summaryPeople, props.columns, doneStatusKeys, finalKeys)
+        ) {
+          return true;
+        }
+        if (summaryReady && summaryActivity && isActivityIssue(row, issue, summaryPerson, summaryPeople)) {
+          return true;
+        }
+        if (summaryReady && summaryIndirect && isIndirectIssue(row, issue, summaryPerson)) return true;
+        return false;
+      })
+    : summaryMode && summaryList
+      ? scopedIssues
       : cellListedIssues;
-  const summaryKeys =
-    summaryMode && summaryFormedAt
-      ? new Set(
-          summaryRows
-            .filter((row) =>
-              summaryCardVisible(row, summaryPerson, props.columns, summaryPeople, {
-                plans: true,
-                activity: true,
-                indirect: true,
-                other: true,
-              }),
-            )
-            .map((row) => row.key),
-        )
-      : undefined;
+  const summaryTiers = basketMode
+    ? new Map(
+        listedIssues.map((issue) => [
+          issue.key,
+          summaryTier(issue, summaryPerson, props.columns, doneStatusKeys, finalKeys),
+        ]),
+      )
+    : undefined;
+  const goldOn = dailyGoldFresh(summaryFormedAt, summaryPeriod);
+  const summaryKeys = goldOn
+    ? new Set(
+        summaryRows
+          .filter((row) => isGoldIssue(row, summaryPerson, summaryPeople))
+          .map((row) => row.key)
+          .filter((key) => summaryIssueByKey.has(key)),
+      )
+    : undefined;
   const detailNoteCount = uniqueIssueCount(listedIssues, (issue) =>
     Boolean(sourceMatrix.issueNotes[issue.key]?.trim()),
   );
@@ -3678,56 +3744,86 @@ export default function BoardPage(props: Props) {
       )}
       <button
         type="button"
-        aria-pressed={summaryActivity}
-        className={`h-6 rounded px-1.5 ${summaryActivity ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
-        onClick={() => setSummaryActivity((on) => !on)}
+        aria-pressed={summaryList}
+        className={`h-6 rounded px-1.5 ${summaryList ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
+        onClick={() => {
+          setSummaryList(true);
+          setSummaryPlans(false);
+          setSummaryActivity(false);
+          setSummaryIndirect(false);
+        }}
       >
-        Активность
+        Список
       </button>
-      <button
-        type="button"
-        aria-pressed={summaryPlans}
-        className={`h-6 rounded px-1.5 ${summaryPlans ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
-        onClick={() => setSummaryPlans((on) => !on)}
-      >
-        Цели
-      </button>
-      {summaryPersonId != null && (
+      <span className="h-4 w-px shrink-0 bg-slate-300" aria-hidden />
+      <div className="inline-flex overflow-hidden rounded border border-slate-300">
         <button
           type="button"
-          aria-pressed={summaryIndirect || heldBasket === 'indirect'}
-          className={`h-6 rounded px-1.5 ${
-            summaryIndirect || heldBasket === 'indirect'
-              ? 'bg-sky-700 text-white'
-              : 'border border-slate-300 bg-white text-slate-700'
+          aria-pressed={!summaryList && summaryPlans}
+          className={`h-6 px-1.5 ${
+            !summaryList && summaryPlans ? 'bg-sky-700 text-white' : 'bg-white text-slate-700'
           }`}
           onClick={() => {
-            const on = summaryIndirect || heldBasket === 'indirect';
-            setHeldBasket((held) => (held === 'indirect' ? null : held));
-            setSummaryIndirect(!on);
+            if (summaryList) {
+              setSummaryList(false);
+              setSummaryPlans(true);
+              setSummaryActivity(false);
+              setSummaryIndirect(false);
+              return;
+            }
+            if (summaryPlans && !summaryActivity && !summaryIndirect) return;
+            setSummaryPlans((on) => !on);
           }}
         >
-          Косвенно
+          Цели
         </button>
-      )}
-      {summaryPersonId != null && (
         <button
           type="button"
-          aria-pressed={summaryOther || heldBasket === 'other'}
-          className={`h-6 rounded px-1.5 ${
-            summaryOther || heldBasket === 'other'
-              ? 'bg-sky-700 text-white'
-              : 'border border-slate-300 bg-white text-slate-700'
-          }`}
+          aria-pressed={!summaryList && summaryActivity}
+          disabled={!summaryReady}
+          className={`h-6 border-l border-slate-300 px-1.5 ${
+            !summaryList && summaryActivity ? 'bg-sky-700 text-white' : 'bg-white text-slate-700'
+          } disabled:cursor-default disabled:text-slate-400`}
           onClick={() => {
-            const on = summaryOther || heldBasket === 'other';
-            setHeldBasket((held) => (held === 'other' ? null : held));
-            setSummaryOther(!on);
+            if (!summaryReady) return;
+            if (summaryList) {
+              setSummaryList(false);
+              setSummaryPlans(false);
+              setSummaryActivity(true);
+              setSummaryIndirect(false);
+              return;
+            }
+            if (summaryActivity && !summaryPlans && !summaryIndirect) return;
+            setSummaryActivity((on) => !on);
           }}
         >
-          Прочее
+          Активность
         </button>
-      )}
+        {summaryPersonId != null && (
+          <button
+            type="button"
+            aria-pressed={!summaryList && summaryIndirect}
+            disabled={!summaryReady}
+            className={`h-6 border-l border-slate-300 px-1.5 ${
+              !summaryList && summaryIndirect ? 'bg-sky-700 text-white' : 'bg-white text-slate-700'
+            } disabled:cursor-default disabled:text-slate-400`}
+            onClick={() => {
+              if (!summaryReady) return;
+              if (summaryList) {
+                setSummaryList(false);
+                setSummaryPlans(false);
+                setSummaryActivity(false);
+                setSummaryIndirect(true);
+                return;
+              }
+              if (summaryIndirect && !summaryPlans && !summaryActivity) return;
+              setSummaryIndirect((on) => !on);
+            }}
+          >
+            Косвенно
+          </button>
+        )}
+      </div>
       <button
         type="button"
         title="Выключить сводку"
@@ -3828,6 +3924,7 @@ export default function BoardPage(props: Props) {
       listLines={listLines}
       pickedIssueKey={pickedIssueKey}
       summaryKeys={summaryKeys}
+      summaryTiers={summaryTiers}
       boardLocalId={props.activeBoardId}
       hoursPersonId={summaryPersonId}
       hoursPersonRole={props.participants.find((person) => person.id === summaryPersonId)?.role ?? null}
@@ -5636,6 +5733,7 @@ function TasksDock(props: {
   listLines: 'one' | 'two';
   pickedIssueKey: string | null;
   summaryKeys?: ReadonlySet<string>;
+  summaryTiers?: ReadonlyMap<string, import('@shared/summaryBaskets').SummaryTier>;
   boardLocalId?: number | null;
   hoursPersonId?: number | null;
   hoursPersonRole?: Developer['role'] | null;
@@ -5930,6 +6028,7 @@ function TasksDock(props: {
               lineMode={props.listLines === 'one'}
               pickedIssueKey={props.pickedIssueKey}
               summaryKeys={props.summaryKeys}
+              summaryTiers={props.summaryTiers}
               boardLocalId={props.boardLocalId}
               hoursPersonId={props.hoursPersonId}
               hoursPersonRole={props.hoursPersonRole}
