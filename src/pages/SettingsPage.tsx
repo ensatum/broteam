@@ -1634,7 +1634,7 @@ export default function SettingsPage(props: Props) {
                       setDevDraft(next);
                     }}
                   />
-                  Сводка
+                  Трансляция
                 </label>
                 {d.role !== 'contact' && (
                   <span

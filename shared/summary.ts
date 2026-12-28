@@ -114,6 +114,12 @@ export type SummaryRow = {
   changedByIds?: number[];
   /** In the period: not a current role holder or author, did not edit the description, but changed people, story points, or comments. */
   indirectIds?: number[];
+  /** Person did a work action: status in their role, or description as assignee. */
+  workIds?: number[];
+  /** Task sits on the person in a tagged duty column, and they did no work action. */
+  goalIds?: number[];
+  /** Related to the person, but not work, goal, or indirect. */
+  otherIds?: number[];
   /** A changelog event or issue update falls inside the selected window. */
   activeInPeriod?: boolean;
   boardLocalId?: number | null;
@@ -140,6 +146,8 @@ export type SummaryRow = {
   priorityDisplay?: string | null;
   /** Tracker priority `order`. A larger number is more urgent. */
   priorityOrder?: number | null;
+  /** YYYY-MM-DD deadline. Missing until the summary is collected again. */
+  deadline?: string | null;
 };
 
 export function isoDate(date: Date): string {

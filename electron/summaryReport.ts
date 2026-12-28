@@ -422,6 +422,7 @@ export async function refreshSummaryIssue(
     priorityKey: issue.priorityKey ?? null,
     priorityDisplay: issue.priorityDisplay ?? null,
     priorityOrder: issue.priorityOrder ?? null,
+    deadline: issue.deadline ?? null,
     trackerBoardIds: issue.boardIds || [],
   });
   const index = payload.issues.findIndex((item) => item.key === issueKey);
@@ -459,30 +460,44 @@ export async function loadSummaryHours(
   const connection = getConnection();
   if (!connection.token) throw new Error('Не задан токен Tracker.');
   const stored = getSummarySource(boardLocalId);
-  if (!stored) return [];
-  const payload = JSON.parse(stored.payload) as SummaryCachePayload;
-  const issue = payload.issues.find((item) => item.key === issueKey);
-  if (!issue) return [];
+  let payload: SummaryCachePayload | null = null;
+  if (stored) {
+    try {
+      payload = JSON.parse(stored.payload) as SummaryCachePayload;
+    } catch {
+      payload = null;
+    }
+  }
   const client = new TrackerClient(connection);
   const developers = listDevelopers();
-  const chronology = await chronologyForIssue(client, issueKey);
-  payload.chronology = payload.chronology || {};
-  payload.chronology[issueKey] = chronology;
-  saveSummarySource(boardLocalId, {
-    formedAt: stored.formedAt,
-    fromIso: stored.fromIso,
-    toIso: stored.toIso,
-    requests: stored.requests,
-    payload: JSON.stringify(payload),
-  });
+  const chronology = payload?.chronology?.[issueKey] || (await chronologyForIssue(client, issueKey));
+  let issue = payload?.issues.find((item) => item.key === issueKey) || null;
+  if (!issue) issue = snapshotIssue((await client.getIssue(issueKey)) as SummaryIssue);
+  if (stored && payload) {
+    payload.chronology = payload.chronology || {};
+    payload.chronology[issueKey] = chronology;
+    saveSummarySource(boardLocalId, {
+      formedAt: stored.formedAt,
+      fromIso: stored.fromIso,
+      toIso: stored.toIso,
+      requests: stored.requests,
+      payload: JSON.stringify(payload),
+    });
+  }
+  const bounds = stored
+    ? { fromIso: stored.fromIso, toIso: stored.toIso }
+    : periodWindow(request.period);
   const origin = (request.boards || []).find((board) => board.boardLocalId === boardLocalId);
+  const statusTypes = payload?.statusTypes
+    ? new Map(payload.statusTypes)
+    : await client.listStatusTypeMap().catch(() => new Map<string, string>());
   const row = interpretIssue(
     issue,
-    payload.events[issueKey] || [],
+    payload?.events[issueKey] || chronology,
     { ...request, participant: null },
-    new Map(payload.statusTypes || []),
-    stored.fromIso,
-    stored.toIso,
+    statusTypes,
+    bounds.fromIso,
+    bounds.toIso,
     developers,
     origin,
     chronology,
@@ -893,6 +908,7 @@ type SummaryIssue = {
   priorityKey?: string | null;
   priorityDisplay?: string | null;
   priorityOrder?: number | null;
+  deadline?: string | null;
 };
 
 type SummaryCachePayload = {
@@ -940,6 +956,7 @@ function snapshotIssue(issue: SummaryIssue): SummaryIssue {
           priorityOrder: issue.priorityOrder ?? null,
         }
       : {}),
+    ...('deadline' in issue ? { deadline: issue.deadline ?? null } : {}),
     ...trackerBoardIdsOf(issue),
   };
 }
@@ -988,7 +1005,7 @@ function roleOf(field: { id?: string; display?: string } | string | undefined): 
 
 function fieldKind(
   field: { id?: string; display?: string } | string | undefined,
-): 'assignee' | 'qa' | 'reviewer' | 'status' | 'sprint' | 'description' | 'points' | '' {
+): 'assignee' | 'qa' | 'reviewer' | 'status' | 'sprint' | 'description' | 'points' | 'links' | 'priority' | 'deadline' | '' {
   const role = roleOf(field);
   if (role) return role;
   const id = fieldId(field).toLowerCase();
@@ -996,6 +1013,9 @@ function fieldKind(
   const blob = `${id} ${display}`;
   if (id === 'description' || display === 'описание') return 'description';
   if (id === 'storypoints' || id === 'storypoint' || /story\s*points|стори\s*поинт|сторипоинт/.test(blob)) return 'points';
+  if (id === 'links' || id === 'link' || /связ/.test(blob)) return 'links';
+  if (id === 'priority' || display === 'приоритет') return 'priority';
+  if (id === 'deadline' || display === 'дедлайн') return 'deadline';
   return '';
 }
 
@@ -1030,7 +1050,7 @@ function slimEvent(event: TrackerChangelogEvent): TrackerChangelogEvent {
       const kind = fieldKind(field.field);
       if (!kind) return [];
       const slim: NonNullable<TrackerChangelogEvent['fields']> =
-        kind === 'description' || kind === 'points'
+        kind === 'description' || kind === 'points' || kind === 'links'
           ? [{ field: { id: kind }, from: null, to: null }]
           : [
               {
@@ -1217,6 +1237,9 @@ function interpretIssue(
   const changedBy = new Set<number>();
   const described = new Set<number>();
   const indirectAct = new Set<number>();
+  const workAct = new Set<number>();
+  const commentAt = new Map<number, number[]>();
+  const lostRoleAt = new Map<number, number>();
   const ordered = [...events].sort((a, b) => stamp(a.updatedAt) - stamp(b.updatedAt));
   const fromMs = Date.parse(fromIso);
   const toMs = Date.parse(toIso);
@@ -1260,6 +1283,14 @@ function interpretIssue(
     const resolved = personLabel(display);
     return Boolean(resolved) && resolved === person.displayName.trim();
   };
+  for (const event of ordered) {
+    for (const field of event.fields || []) {
+      const role = roleOf(field.field);
+      if (role === 'assignee' && !assignee) assignee = personLabel(valueDisplay(field.from) || valueDisplay(field.to));
+      if (role === 'reviewer' && !reviewer) reviewer = personLabel(valueDisplay(field.from) || valueDisplay(field.to));
+      if (role === 'qa' && !qa) qa = personLabel(valueDisplay(field.from) || valueDisplay(field.to));
+    }
+  }
 
   const noteRole = (role: 'assignee' | 'qa' | 'reviewer', name: string) => {
     const trimmed = name.trim();
@@ -1341,14 +1372,49 @@ function interpretIssue(
       : [];
     if (at >= fromMs && at <= toMs) {
       const kinds = (event.fields || []).map((field) => fieldKind(field.field));
+      const heldWork = (person: Developer) =>
+        holds(person, assignee) || holds(person, reviewer) || holds(person, qa);
       if (kinds.includes('description')) {
-        for (const item of matchedNow) described.add(item.id);
+        for (const item of matchedNow) {
+          described.add(item.id);
+          if (holds(item, assignee)) workAct.add(item.id);
+          else indirectAct.add(item.id);
+        }
       }
-      if (kinds.some((kind) => kind === 'assignee' || kind === 'qa' || kind === 'reviewer' || kind === 'points')) {
+      if (kinds.includes('status')) {
+        for (const item of matchedNow) {
+          if (heldWork(item)) workAct.add(item.id);
+          else indirectAct.add(item.id);
+        }
+      }
+      if (
+        kinds.some(
+          (kind) =>
+            kind === 'assignee' ||
+            kind === 'qa' ||
+            kind === 'reviewer' ||
+            kind === 'points' ||
+            kind === 'sprint' ||
+            kind === 'links' ||
+            kind === 'priority' ||
+            kind === 'deadline',
+        )
+      ) {
         for (const item of matchedNow) indirectAct.add(item.id);
       }
       if (commented) {
-        for (const item of commentPeople) indirectAct.add(item.id);
+        for (const item of commentPeople) {
+          const list = commentAt.get(item.id) || [];
+          list.push(at);
+          commentAt.set(item.id, list);
+        }
+      }
+      for (const field of event.fields || []) {
+        const role = roleOf(field.field);
+        if (role !== 'assignee' && role !== 'reviewer') continue;
+        for (const item of audience) {
+          if (holds(item, field.from) && !holds(item, field.to)) lostRoleAt.set(item.id, at);
+        }
       }
     }
     const addedComments = Math.max(event.comments?.added?.length || 0, commented ? 1 : 0);
@@ -1430,17 +1496,48 @@ function interpretIssue(
     pushShuffle(shuffles, 'qa', 'Тестировщик', first.qa, last.qa || roleNow(issue.qaDisplay, ''), name);
     pushShuffle(shuffles, 'reviewer', 'Ревьюер', first.reviewer, last.reviewer || roleNow(issue.reviewerDisplay, ''), name);
   }
-  const indirectIds = [...indirectAct].filter((id) => {
-    if (described.has(id)) return false;
-    const person = audience.find((item) => item.id === id);
-    if (!person) return false;
-    return (
-      !holds(person, issue.assigneeDisplay) &&
-      !holds(person, issue.reviewerDisplay) &&
-      !holds(person, issue.qaDisplay) &&
-      !holds(person, issue.authorDisplay)
-    );
-  });
+  for (const person of audience) {
+    const comments = commentAt.get(person.id) || [];
+    if (!comments.length) continue;
+    const lastComment = Math.max(...comments);
+    const lost = lostRoleAt.get(person.id);
+    const delegated = lost != null && lost >= lastComment;
+    const held =
+      holds(person, issue.assigneeDisplay) ||
+      holds(person, issue.reviewerDisplay) ||
+      holds(person, issue.qaDisplay) ||
+      Boolean(assignee && holds(person, assignee)) ||
+      Boolean(reviewer && holds(person, reviewer)) ||
+      Boolean(qa && holds(person, qa));
+    if (!delegated && held && workAct.has(person.id)) workAct.add(person.id);
+    else indirectAct.add(person.id);
+  }
+  const workIds = [...workAct];
+  const indirectIds = [...indirectAct];
+  const goalIds: number[] = [];
+  const otherIds: number[] = [];
+  const column = request.columns.find(
+    (item) =>
+      sourceStatusesOf(item).some((status) => status.key === issue.statusKey) &&
+      (!origin || !item.boardLocalId || item.boardLocalId === origin.boardLocalId),
+  );
+  for (const person of audience) {
+    const related =
+      holds(person, issue.assigneeDisplay) ||
+      holds(person, issue.reviewerDisplay) ||
+      holds(person, issue.qaDisplay) ||
+      holds(person, issue.authorDisplay) ||
+      workAct.has(person.id) ||
+      indirectAct.has(person.id);
+    if (!related) continue;
+    const goal =
+      !workAct.has(person.id) &&
+      ((person.role === 'qa' && column?.duty === 'testing' && holds(person, issue.qaDisplay)) ||
+        (person.role === 'developer' && column?.duty === 'review' && holds(person, issue.reviewerDisplay)) ||
+        (person.role === 'developer' && column?.duty === 'development' && holds(person, issue.assigneeDisplay)));
+    if (goal) goalIds.push(person.id);
+    if (!workAct.has(person.id) && !goal && !indirectIds.includes(person.id)) otherIds.push(person.id);
+  }
   const role = focus?.role;
   return {
     key: issue.key,
@@ -1476,6 +1573,9 @@ function interpretIssue(
     touchedIds: [...touched],
     changedByIds: [...changedBy],
     indirectIds,
+    workIds,
+    goalIds,
+    otherIds,
     activeInPeriod: movedInPeriod,
     boardLocalId: origin?.boardLocalId ?? null,
     boardLabel: (origin?.alias || '').trim() || origin?.name || '',
@@ -1497,6 +1597,7 @@ function interpretIssue(
           priorityOrder: issue.priorityOrder ?? null,
         }
       : {}),
+    ...('deadline' in issue ? { deadline: issue.deadline ?? null } : {}),
     ...trackerBoardIdsOf(issue),
   };
 }

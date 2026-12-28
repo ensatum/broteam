@@ -664,6 +664,7 @@ export default function App() {
         {onBoardPage ? <div id="board-edit-anchor" className="flex items-center justify-center" /> : <div />}
         {onBoardPage ? (
           <div className="flex items-center justify-end gap-1.5">
+            <div id="board-person-anchor" className="flex items-center" />
             {matrix?.fetchedAt && (
               <span className="text-[11px] tabular-nums text-slate-400">{formatStamp(matrix.fetchedAt)}</span>
             )}

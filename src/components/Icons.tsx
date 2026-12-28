@@ -524,31 +524,6 @@ export function CrosshairIcon({ className = 'h-3.5 w-3.5' }: { className?: strin
   );
 }
 
-/** Feather: bookmark */
-export function BookmarkIcon({
-  className = 'h-3.5 w-3.5',
-  filled = false,
-}: {
-  className?: string;
-  filled?: boolean;
-}) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill={filled ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      shapeRendering="geometricPrecision"
-      aria-hidden
-    >
-      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-    </svg>
-  );
-}
-
 /** Feather: clock */
 export function ClockIcon({ className = 'h-3 w-3' }: { className?: string }) {
   return (
@@ -1023,31 +998,6 @@ export function IconActionButton({
   );
 }
 
-export function BookmarkToggleButton({
-  active,
-  title,
-  onClick,
-  className = '',
-}: {
-  active: boolean;
-  title?: string;
-  onClick: (e: MouseEvent) => void;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      title={title || (active ? 'Снять закладку' : 'Добавить закладку')}
-      className={`cursor-pointer inline-flex h-4 w-4 items-center justify-center rounded bg-transparent shrink-0 ${
-        active ? 'text-red-800 hover:text-red-900' : 'text-slate-400 hover:text-slate-600'
-      } ${className}`}
-      onClick={onClick}
-    >
-      <BookmarkIcon className="h-3.5 w-3.5" filled={active} />
-    </button>
-  );
-}
-
 /** Right-side icon stack for issue list cards: up to 4 icons per column, left-aligned. */
 export function IssueListIconStack({ children }: { children: ReactNode }) {
   const items = Children.toArray(children);
@@ -1079,6 +1029,23 @@ export function heatStyle(count: number): CSSProperties {
   return {
     color: `rgb(${mix(148, 185)}, ${mix(163, 28)}, ${mix(184, 28)})`,
     ['--bro-heat' as string]: String(0.35 + 0.65 * t),
+  } as CSSProperties;
+}
+
+/** Deadline clock: pale tone of the result, stronger as more tasks share it. */
+export function deadlineHeatStyle(tone: 'overdue' | 'soon' | 'later', count: number): CSSProperties {
+  const steps = Math.max(0, (count || 1) - 1);
+  const t = Math.max(0, Math.min(1, steps * 0.2));
+  const mix = (from: number, to: number) => Math.round(from + (to - from) * t);
+  const palette =
+    tone === 'overdue'
+      ? { from: [252, 165, 165], to: [185, 28, 28] }
+      : tone === 'soon'
+        ? { from: [253, 230, 138], to: [180, 83, 9] }
+        : { from: [186, 230, 253], to: [3, 105, 161] };
+  return {
+    color: `rgb(${mix(palette.from[0], palette.to[0])}, ${mix(palette.from[1], palette.to[1])}, ${mix(palette.from[2], palette.to[2])})`,
+    ['--bro-heat' as string]: String(0.55 + 0.45 * t),
   } as CSSProperties;
 }
 
@@ -1132,13 +1099,20 @@ export function PriorityBadge({
   );
 }
 
-/** Clock without frame — muted gray */
+const DEADLINE_TONE_CLASS = {
+  overdue: 'text-red-600',
+  soon: 'text-amber-500',
+  later: 'text-sky-500',
+} as const;
+
+/** Clock without frame — deadline tone */
 export function ClockBadge({
   title,
+  tone = 'later',
   size = 'sm',
   className = '',
 }: {
-  tone?: 'stale' | 'overdue';
+  tone?: 'overdue' | 'soon' | 'later';
   title?: string;
   size?: 'sm' | 'md';
   className?: string;
@@ -1147,8 +1121,8 @@ export function ClockBadge({
   const iconClass = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
   return (
     <span
-      title={title ?? 'Нет активности более недели'}
-      className={`bro-fade-mark inline-flex items-center justify-center bg-transparent text-slate-500 ${sizeClass} ${className}`}
+      title={title ?? 'Есть дедлайн'}
+      className={`inline-flex items-center justify-center bg-transparent ${DEADLINE_TONE_CLASS[tone]} ${sizeClass} ${className}`}
     >
       <ClockIcon className={iconClass} />
     </span>
@@ -1230,7 +1204,7 @@ export function PastSprintBadge({
   );
 }
 
-export type CellBadgeKind = 'bookmark' | 'note' | 'points' | 'reviewer' | 'tester' | 'time' | 'priority' | 'sprint' | 'changes';
+export type CellBadgeKind = 'note' | 'points' | 'reviewer' | 'tester' | 'time' | 'priority' | 'sprint' | 'changes';
 
 function CellIconButton(props: {
   title: string;
@@ -1286,8 +1260,7 @@ export type CellBadgeModel = {
   reviewerTone: 'warn' | 'muted';
   testerTone: 'warn' | 'muted';
   hasNote: boolean;
-  timeWarn: 'stale' | 'overdue' | null;
-  bookmarked: boolean;
+  timeWarn: 'overdue' | 'soon' | 'later' | null;
   pastSprint: boolean;
   changes?: boolean;
   reviewerCount?: number;
@@ -1304,7 +1277,7 @@ export type CellBadgeModel = {
 };
 
 /**
- * Top-left: bookmark, clipboard note. Top-right: R, T. Bottom-right: clock, calendar.
+ * Top-left: priority, clock. Top-right: R, T. Bottom-right: note, calendar.
  */
 export function CellBadgeStack(props: {
   model: CellBadgeModel;
@@ -1318,17 +1291,35 @@ export function CellBadgeStack(props: {
   const topLeft: ReactNode[] = [];
   const pick = (kind: CellBadgeKind) => props.onPick?.(kind);
 
-  if (model.bookmarked) {
+  if (model.highPriority) {
     topLeft.push(
-      <CellIconButton key="bm" title="Есть задачи с закладкой" className="text-red-800" onClick={() => pick('bookmark')}>
-        <BookmarkIcon className="h-3.5 w-3.5" filled />
+      <CellIconButton
+        key="priority"
+        title="Есть задачи с приоритетом выше среднего"
+        className="bro-heat-mark hover:brightness-75"
+        style={heatStyle(model.priorityCount || 1)}
+        onClick={() => pick('priority')}
+      >
+        <PriorityIcon className="h-3.5 w-3.5" />
       </CellIconButton>,
     );
   }
-  if (model.hasNote) {
+  if (model.timeWarn) {
     topLeft.push(
-      <CellIconButton key="note" title="Есть примечание к задаче" className="text-red-800" onClick={() => pick('note')}>
-        <ClipboardIcon className="h-3.5 w-3.5" />
+      <CellIconButton
+        key="clock"
+        title={
+          model.timeWarn === 'overdue'
+            ? 'Есть задачи с прошедшим сроком'
+            : model.timeWarn === 'soon'
+              ? 'Есть задачи со сроком в ближайшие 5 дней'
+              : 'Есть задачи с дедлайном'
+        }
+        className="bro-heat-mark hover:brightness-75"
+        style={deadlineHeatStyle(model.timeWarn, model.timeCount || 1)}
+        onClick={() => pick('time')}
+      >
+        <ClockIcon className="h-3.5 w-3.5" />
       </CellIconButton>,
     );
   }
@@ -1358,33 +1349,10 @@ export function CellBadgeStack(props: {
       </CellIconButton>,
     );
   }
-  if (model.highPriority) {
+  if (model.hasNote) {
     bottom.push(
-      <CellIconButton
-        key="priority"
-        title="Есть задачи с приоритетом выше среднего"
-        className="bro-heat-mark hover:brightness-75"
-        style={heatStyle(model.priorityCount || 1)}
-        onClick={() => pick('priority')}
-      >
-        <PriorityIcon className="h-3.5 w-3.5" />
-      </CellIconButton>,
-    );
-  }
-  if (model.timeWarn) {
-    bottom.push(
-      <CellIconButton
-        key="clock"
-        title={
-          model.timeWarn === 'stale'
-            ? 'Есть задачи без активности больше 7 дней'
-            : 'Есть просроченные задачи'
-        }
-        className="bro-heat-mark hover:brightness-75"
-        style={heatStyle(model.timeCount || 1)}
-        onClick={() => pick('time')}
-      >
-        <ClockIcon className="h-3.5 w-3.5" />
+      <CellIconButton key="note" title="Есть примечание к задаче" className="text-red-800" onClick={() => pick('note')}>
+        <ClipboardIcon className="h-3.5 w-3.5" />
       </CellIconButton>,
     );
   }
@@ -1395,20 +1363,36 @@ export function CellBadgeStack(props: {
       </CellIconButton>,
     );
   }
-  if (!topLeft.length && !topRight.length && !bottom.length && !model.missingPoints && !model.highPriority && !props.edge) return null;
+  if (!topLeft.length && !topRight.length && !bottom.length && !model.missingPoints && !props.edge) return null;
 
   const micro: ReactNode[] = [];
-  if (model.bookmarked) {
+  if (model.highPriority) {
     micro.push(
-      <span key="bm" title="Закладка" className="text-red-800">
-        <BookmarkIcon className="h-2 w-2" filled />
+      <span
+        key="priority"
+        title="Есть задачи с приоритетом выше среднего"
+        className="bro-heat-mark"
+        style={heatStyle(model.priorityCount || 1)}
+      >
+        <PriorityIcon className="h-2 w-2" />
       </span>,
     );
   }
-  if (model.hasNote) {
+  if (model.timeWarn) {
     micro.push(
-      <span key="note" title="Есть примечание к задаче" className="text-red-800">
-        <ClipboardIcon className="h-2 w-2" />
+      <span
+        key="clock"
+        title={
+          model.timeWarn === 'overdue'
+            ? 'Есть задачи с прошедшим сроком'
+            : model.timeWarn === 'soon'
+              ? 'Есть задачи со сроком в ближайшие 5 дней'
+              : 'Есть задачи с дедлайном'
+        }
+        className="bro-heat-mark"
+        style={deadlineHeatStyle(model.timeWarn, model.timeCount || 1)}
+      >
+        <ClockIcon className="h-2 w-2" />
       </span>,
     );
   }
@@ -1436,30 +1420,10 @@ export function CellBadgeStack(props: {
       </span>,
     );
   }
-  if (model.highPriority) {
+  if (model.hasNote) {
     micro.push(
-      <span
-        key="priority"
-        title="Есть задачи с приоритетом выше среднего"
-        className="bro-heat-mark"
-        style={heatStyle(model.priorityCount || 1)}
-      >
-        <PriorityIcon className="h-2 w-2" />
-      </span>,
-    );
-  }
-  if (model.timeWarn) {
-    micro.push(
-      <span
-        key="clock"
-        title={
-          model.timeWarn === 'stale'
-            ? 'Есть задачи без активности больше 7 дней'
-            : 'Есть просроченные задачи'
-        }
-        className="text-slate-500"
-      >
-        <ClockIcon className="h-2 w-2" />
+      <span key="note" title="Есть примечание к задаче" className="text-red-800">
+        <ClipboardIcon className="h-2 w-2" />
       </span>,
     );
   }

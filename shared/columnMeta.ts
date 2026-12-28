@@ -89,6 +89,7 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type TimeWarn = 'stale' | 'overdue';
+export type DeadlineTone = 'overdue' | 'soon' | 'later';
 
 /** Latest of status change / last comment, or null if unknown. */
 export function issueLastActivityMs(issue: TrackerIssue): number | null {
@@ -119,7 +120,45 @@ export function isIssueOverdue(issue: TrackerIssue, now = Date.now()): boolean {
   return deadlineDay < todayDay;
 }
 
-/** Red stale wins over orange overdue. */
+function deadlineDay(issue: TrackerIssue): Date | null {
+  if (!issue.deadline) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(issue.deadline.trim());
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+function localDay(now: number): Date {
+  const today = new Date(now);
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate());
+}
+
+/** Days from today to the deadline. Negative when the date is already past. */
+export function deadlineDaysLeft(issue: TrackerIssue, now = Date.now()): number | null {
+  const day = deadlineDay(issue);
+  if (!day) return null;
+  return Math.round((day.getTime() - localDay(now).getTime()) / DAY_MS);
+}
+
+export function issueDeadlineTone(issue: TrackerIssue, now = Date.now()): DeadlineTone | null {
+  const days = deadlineDaysLeft(issue, now);
+  if (days == null) return null;
+  if (days < 0) return 'overdue';
+  if (days <= 5) return 'soon';
+  return 'later';
+}
+
+export function cellDeadlineTone(issues: TrackerIssue[], now = Date.now()): DeadlineTone | null {
+  let tone: DeadlineTone | null = null;
+  for (const issue of issues) {
+    const next = issueDeadlineTone(issue, now);
+    if (next === 'overdue') return 'overdue';
+    if (next === 'soon') tone = 'soon';
+    else if (next === 'later' && tone == null) tone = 'later';
+  }
+  return tone;
+}
+
+/** Kept for widgets: stale or overdue. Table clocks use the deadline tone. */
 export function issueTimeWarn(issue: TrackerIssue, now = Date.now()): TimeWarn | null {
   if (isIssueStale(issue, now)) return 'stale';
   if (isIssueOverdue(issue, now)) return 'overdue';
@@ -193,4 +232,19 @@ export function formatIssueClockTitle(
     return `Последняя активность ${date} (${days} дн.)`;
   }
   return warn === 'stale' ? 'Нет активности более недели' : 'Просрочена';
+}
+
+export function formatIssueDeadlineTitle(issue: TrackerIssue, tone: DeadlineTone, now = Date.now()): string {
+  const days = deadlineDaysLeft(issue, now);
+  const date = issue.deadline ? issue.deadline.slice(0, 10).split('-').reverse().join('.') : '';
+  if (tone === 'overdue') return date ? `Срок прошёл ${date}` : 'Срок прошёл';
+  if (days === 0) return date ? `Срок сегодня, ${date}` : 'Срок сегодня';
+  if (tone === 'soon') return date ? `Срок ${date}, через ${days} дн.` : 'Срок близко';
+  return date ? `Срок ${date}` : 'Есть дедлайн';
+}
+
+export function deadlineToneTitle(tone: DeadlineTone): string {
+  if (tone === 'overdue') return 'Есть задачи с прошедшим сроком';
+  if (tone === 'soon') return 'Есть задачи со сроком в ближайшие 5 дней';
+  return 'Есть задачи с дедлайном';
 }

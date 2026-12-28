@@ -12,13 +12,12 @@ import {
   PENDING_COLUMN,
   cellMissingBadges,
   formatDays,
-  formatIssueClockTitle,
+  formatIssueDeadlineTitle,
+  issueDeadlineTone,
   issueIsBoardDone,
-  issueTimeWarn,
 } from '@shared/columnMeta';
 import {
   IconActionButton,
-  BookmarkToggleButton,
   MissingRoleMark,
   ClockBadge,
   PastSprintBadge,
@@ -40,6 +39,8 @@ import { EpicFilter, EpicMark, epicOptions } from './EpicFilter';
 import { BoardFilterBadge, FILTER_BADGE_GRAY, StatusFilterBadge } from './FilterBadges';
 import { MarkdownSurface, type MarkdownHandle } from './MarkdownSurface';
 import { QuickComment } from './QuickComment';
+import { SummaryHours, SummaryNote } from './SummaryDock';
+import type { SummaryColumnTime, SummaryRow } from '@shared/summary';
 import { sortIssues, type ListSort } from './ListSort';
 import { isAboveNormalPriority, priorityMarkTitle } from '@shared/priority';
 import {
@@ -65,9 +66,7 @@ type Props = {
   people?: Developer[];
   boards?: SavedBoard[];
   issueNotes: Record<string, string>;
-  issueBookmarks: Record<string, boolean>;
   issueNoteUpdatedAt?: Record<string, string>;
-  issueBookmarkCreatedAt?: Record<string, string>;
   currentSprintId?: number | null;
   referenceSprintId?: number | null;
   otherSprintTone?: (sprintId: number) => 'past' | 'next';
@@ -77,7 +76,6 @@ type Props = {
   onClose: () => void;
   onIssueHover?: (issueKey: string | null) => void;
   onNoteChange: (issueKey: string, note: string) => Promise<void>;
-  onBookmarkToggle: (issueKey: string) => Promise<void>;
   onIssueRefreshed: (matrix: BoardMatrix) => void;
   onError: (msg: string | null) => void;
   embedded?: boolean;
@@ -85,7 +83,6 @@ type Props = {
   filterEpoch?: number;
   onShowAll?: () => void;
   onlyWithNote?: boolean;
-  onlyWithBookmark?: boolean;
   onlyMissingPoints?: boolean;
   onlyMissingReviewer?: boolean;
   onlyMissingQa?: boolean;
@@ -104,6 +101,14 @@ type Props = {
   showDone?: boolean;
   onEnableShowDone?: () => void;
   onResetFilters?: () => void;
+  lineMode?: boolean;
+  pickedIssueKey?: string | null;
+  summaryKeys?: ReadonlySet<string>;
+  boardLocalId?: number | null;
+  hoursPersonId?: number | null;
+  hoursPersonRole?: Developer['role'] | null;
+  summaryRows?: SummaryRow[];
+  onLoadHours?: (issueKey: string) => Promise<SummaryColumnTime[]>;
 };
 
 type ListRole = 'assignee' | 'reviewer' | 'qa' | 'author';
@@ -240,6 +245,7 @@ export default function IssuePanel(props: Props) {
   }, [viewedColumns]);
   const [menuKey, setMenuKey] = useState<string | null>(null);
   const noteSurface = useRef<MarkdownHandle>(null);
+  const inlineNoteRef = useRef<MarkdownHandle>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [draft, setDraft] = useState('');
   const [linkDraft, setLinkDraft] = useState<number[]>([]);
@@ -290,9 +296,6 @@ export default function IssuePanel(props: Props) {
     if (props.onlyWithNote) {
       matched = matched.filter((issue) => Boolean(props.issueNotes[issue.key]?.trim()));
     }
-    if (props.onlyWithBookmark) {
-      matched = matched.filter((issue) => Boolean(props.issueBookmarks?.[issue.key]));
-    }
     if (props.onlyMissingPoints) {
       matched = matched.filter((issue) => issue.storyPoints === null);
     }
@@ -304,7 +307,7 @@ export default function IssuePanel(props: Props) {
     }
     if (props.onlyTimeWarn) {
       matched = matched.filter(
-        (issue) => !issueIsBoardDone(issue, props.doneStatusKeys, props.finalKeys) && issueTimeWarn(issue) != null,
+        (issue) => !issueIsBoardDone(issue, props.doneStatusKeys, props.finalKeys) && issueDeadlineTone(issue) != null,
       );
     }
     if (props.onlyHighPriority) {
@@ -331,7 +334,6 @@ export default function IssuePanel(props: Props) {
     selection,
     search,
     props.onlyWithNote,
-    props.onlyWithBookmark,
     props.onlyMissingPoints,
     props.onlyMissingReviewer,
     props.onlyMissingQa,
@@ -344,7 +346,6 @@ export default function IssuePanel(props: Props) {
     props.currentSprintId,
     props.referenceSprintId,
     props.issueNotes,
-    props.issueBookmarks,
     props.people,
     props.boards,
     people,
@@ -579,8 +580,8 @@ export default function IssuePanel(props: Props) {
       <div
         className={
           listNotice
-            ? 'flex min-h-0 flex-1 items-center justify-center p-4 text-center text-xs'
-            : 'min-h-0 flex-1 space-y-1 overflow-auto p-2 text-xs'
+            ? 'flex min-h-0 flex-1 items-center justify-center p-4 text-center text-[13px]'
+            : 'min-h-0 flex-1 space-y-1 overflow-auto p-2 text-[13px]'
         }
       >
         {listNotice && selection.issues.length === 0 && !onlyDoneHidden && !hiddenByFilters && (
@@ -621,16 +622,14 @@ export default function IssuePanel(props: Props) {
           const col = colByStatus[issue.statusKey];
           const note = props.issueNotes[issue.key] || '';
           const hasNote = Boolean(note.trim());
-          const bookmarked = Boolean(props.issueBookmarks?.[issue.key]);
           const noteUpdatedAt = props.issueNoteUpdatedAt?.[issue.key];
-          const bookmarkCreatedAt = props.issueBookmarkCreatedAt?.[issue.key];
           const badges = cellMissingBadges([issue], col || {
             alias: '',
             statusKey: issue.statusKey,
             statusDisplay: issue.statusDisplay,
           });
           const done = issueIsBoardDone(issue, props.doneStatusKeys, props.finalKeys);
-          const timeWarn = done ? null : issueTimeWarn(issue);
+          const timeWarn = done ? null : issueDeadlineTone(issue);
           const otherSprint =
             !done &&
             issue.sprintId != null &&
@@ -640,8 +639,23 @@ export default function IssuePanel(props: Props) {
               ? props.otherSprintTone?.(issue.sprintId) ?? 'next'
               : null;
           const isMenuOpen = menuKey === issue.key;
+          const expanded = props.expandedKeys?.has(issue.key) ?? false;
+          const editingInlineNote = expanded && menuKey === issue.key;
           const openNote = (e: MouseEvent<Element>) => {
             e.stopPropagation();
+            if (expanded) {
+              if (editingInlineNote) {
+                const text = (inlineNoteRef.current?.read() ?? draft).replace(/\s+$/, '');
+                void props.onNoteChange(issue.key, text);
+                setMenuKey(null);
+                setMenuPos(null);
+                return;
+              }
+              setDraft(note);
+              setMenuKey(issue.key);
+              setMenuPos(null);
+              return;
+            }
             if (isMenuOpen) {
               const text = (noteSurface.current?.read() ?? draft).replace(/\s+$/, '');
               if (!text.trim()) {
@@ -674,7 +688,7 @@ export default function IssuePanel(props: Props) {
               {badges.missingReviewer && (
                 <MissingRoleMark kind="reviewer" tone={badges.reviewerTone} title="Нет ревьюера" />
               )}
-              {timeWarn && <ClockBadge size="sm" title={formatIssueClockTitle(issue, timeWarn)} />}
+              {timeWarn && <ClockBadge size="sm" tone={timeWarn} title={formatIssueDeadlineTitle(issue, timeWarn)} />}
               {sprintTone && (
                 <PastSprintBadge
                   size="sm"
@@ -699,29 +713,14 @@ export default function IssuePanel(props: Props) {
             </IconActionButton>
           );
           const traitButtons = !readOnly && (
-            <>
-              <BookmarkToggleButton
-                active={bookmarked}
-                title={
-                  bookmarked && bookmarkCreatedAt
-                    ? `Добавлено в закладки ${new Date(bookmarkCreatedAt).toLocaleString('ru-RU')}`
-                    : undefined
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void props.onBookmarkToggle(issue.key);
-                }}
-              />
-              <NoteClipboardButton hasNote={hasNote} onClick={openNote} />
-            </>
+            <NoteClipboardButton hasNote={hasNote} onClick={openNote} />
           );
-          const expanded = props.expandedKeys?.has(issue.key) ?? false;
           const toggleExpand = (e: MouseEvent<HTMLElement>) => {
             const target = e.target as HTMLElement;
             if (target.closest('a,button,textarea,input')) return;
             props.onToggleExpand?.(issue.key);
           };
-          const notePopup = isMenuOpen && menuPos && (
+          const notePopup = !expanded && isMenuOpen && menuPos && (
             <NoteEditorPopup
               pos={menuPos}
               surfaceRef={noteSurface}
@@ -810,12 +809,19 @@ export default function IssuePanel(props: Props) {
             return (
               <div
                 key={issue.key}
-                className="overflow-hidden rounded border border-slate-200"
+                className={`overflow-hidden rounded border ${
+                  props.pickedIssueKey === issue.key
+                    ? 'border-sky-600 ring-1 ring-sky-400'
+                    : props.summaryKeys?.has(issue.key)
+                      ? 'border-amber-400'
+                      : 'border-slate-200'
+                }`}
                 onMouseEnter={() => props.onIssueHover?.(issue.key)}
                 onMouseLeave={() => props.onIssueHover?.(null)}
               >
                 {header}
-                <div className="mt-0.5 grid grid-cols-2 gap-2 px-2 pb-1 text-[10px] text-slate-500">
+                {!props.lineMode && (
+                <div className="mt-0.5 grid grid-cols-2 gap-2 px-2 pb-1 text-[11px] text-slate-500">
                   <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-1">
                     <RoleName
                       role="assignee"
@@ -862,6 +868,7 @@ export default function IssuePanel(props: Props) {
                     <span className="ml-auto shrink-0">{createdLabel(issue)}</span>
                   </div>
                 </div>
+                )}
                 {notePopup}
               </div>
             );
@@ -870,7 +877,13 @@ export default function IssuePanel(props: Props) {
           return (
             <div
               key={issue.key}
-              className="overflow-hidden rounded-md border border-slate-200"
+              className={`overflow-hidden rounded-md border ${
+                props.pickedIssueKey === issue.key
+                  ? 'border-sky-600 ring-1 ring-sky-400'
+                  : props.summaryKeys?.has(issue.key)
+                    ? 'border-amber-400'
+                    : 'border-slate-200'
+              }`}
               onMouseEnter={() => props.onIssueHover?.(issue.key)}
               onMouseLeave={() => props.onIssueHover?.(null)}
             >
@@ -880,8 +893,7 @@ export default function IssuePanel(props: Props) {
                   <div className="w-44 shrink-0 leading-snug">
                     <div className="text-[10px] text-slate-500">Создано: {createdLabel(issue) || '—'}</div>
                     <div className="mt-0.5 text-[10px] text-slate-500">
-                      {issueStatusName(issue, col)}
-                      {issue.daysInStatus != null ? ` · ${formatDays(issue.daysInStatus)}` : ''}
+                      {issue.daysInStatus != null ? formatDays(issue.daysInStatus) : ''}
                     </div>
                     <IssuePeopleLines
                       issue={issue}
@@ -890,6 +902,9 @@ export default function IssuePanel(props: Props) {
                       busy={busyKey === issue.key}
                       onChange={(role, person) => void assignRole(issue.key, role, person)}
                     />
+                  </div>
+                  <div className="max-w-[40%] shrink-0 self-center px-1 text-center text-[1.5em] font-bold leading-tight text-slate-800">
+                    {issueStatusName(issue, col)}
                   </div>
                   <div className="min-w-0 flex-1">
                     {shownChange && (
@@ -905,28 +920,41 @@ export default function IssuePanel(props: Props) {
                         onOpen={openFromBadge}
                       />
                     )}
-                    {(hasNote || linkedNames.length > 0) && (
-                      <div className={shownChange ? 'mt-1' : ''}>
-                        {hasNote && (
-                          <div
-                            className="markdown-body text-xs leading-snug text-red-800"
-                            dangerouslySetInnerHTML={{ __html: renderMarkdown(note) }}
-                          />
-                        )}
-                        {linkedNames.length > 0 && (
-                          <div className="mt-0.5 text-[10px] text-slate-500">{linkedNames.join(', ')}</div>
-                        )}
-                        {hasNote && noteUpdatedAt && (
-                          <div className="mt-0.5 text-[10px] text-slate-400">
-                            Дата примечания {new Date(noteUpdatedAt).toLocaleString('ru-RU')}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    <IssueStory issueKey={issue.key} readOnly={props.readOnly} />
+                    <IssueStory
+                      issueKey={issue.key}
+                      issue={issue}
+                      readOnly={props.readOnly}
+                      columns={props.columns}
+                      boardLocalId={props.boardLocalId ?? null}
+                      personId={props.hoursPersonId ?? null}
+                      personRole={props.hoursPersonRole ?? null}
+                      sprints={
+                        props.summaryRows?.find((row) => row.key === issue.key)?.sprints ||
+                        (issue.sprintName ? [issue.sprintName] : [])
+                      }
+                      onLoadHours={props.onLoadHours}
+                    />
                   </div>
                 </div>
               </div>
+              {(editingInlineNote || hasNote) && (
+                <SummaryNote
+                  ref={inlineNoteRef}
+                  note={note}
+                  editing={editingInlineNote}
+                  onEdit={() => {
+                    setDraft(note);
+                    setMenuKey(issue.key);
+                  }}
+                  onSave={(body) => {
+                    void props.onNoteChange(issue.key, body);
+                    setMenuKey(null);
+                  }}
+                />
+              )}
+              {linkedNames.length > 0 && (
+                <div className="px-2 pb-1 text-[10px] text-slate-500">{linkedNames.join(', ')}</div>
+              )}
               {notePopup}
             </div>
           );
@@ -936,12 +964,23 @@ export default function IssuePanel(props: Props) {
   );
 }
 
-function IssueStory(props: { issueKey: string; readOnly?: boolean }) {
+function IssueStory(props: {
+  issueKey: string;
+  issue: TrackerIssue;
+  readOnly?: boolean;
+  columns: BoardColumnConfig[];
+  boardLocalId: number | null;
+  personId: number | null;
+  personRole: Developer['role'] | null;
+  sprints: string[];
+  onLoadHours?: (issueKey: string) => Promise<SummaryColumnTime[]>;
+}) {
   const storyRev = useIssueStoryRevision();
   const [story, setStory] = useState(() => readIssueStory(props.issueKey));
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [part, setPart] = useState<'description' | 'comment' | null>(null);
+  const [part, setPart] = useState<'description' | 'comment' | 'stats' | null>(null);
+  const [hours, setHours] = useState<SummaryColumnTime[] | null>(null);
   useEffect(() => {
     setPart(null);
     setFailed(false);
@@ -950,12 +989,25 @@ function IssueStory(props: { issueKey: string; readOnly?: boolean }) {
   useEffect(() => {
     setStory(readIssueStory(props.issueKey));
   }, [props.issueKey, storyRev]);
-  async function toggle(next: 'description' | 'comment') {
+  async function toggle(next: 'description' | 'comment' | 'stats') {
     if (part === next) {
       setPart(null);
       return;
     }
     setPart(next);
+    if (next === 'stats') {
+      if (hours || !props.onLoadHours) return;
+      setBusy(true);
+      setFailed(false);
+      try {
+        setHours(await props.onLoadHours(props.issueKey));
+      } catch {
+        setFailed(true);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const cached = readIssueStory(props.issueKey);
     if (cached) {
       setStory(cached);
@@ -986,10 +1038,21 @@ function IssueStory(props: { issueKey: string; readOnly?: boolean }) {
         <button type="button" className={buttonClass(part === 'comment')} onClick={() => void toggle('comment')}>
           Последний комментарий
         </button>
+        <button type="button" className={buttonClass(part === 'stats')} onClick={() => void toggle('stats')}>
+          Статистика
+        </button>
       </div>
       {busy && part && (
         <div className="mt-2">
-          <LoadBar label={part === 'description' ? 'Загрузка описания…' : 'Загрузка последнего комментария…'} />
+          <LoadBar
+            label={
+              part === 'description'
+                ? 'Загрузка описания…'
+                : part === 'comment'
+                  ? 'Загрузка последнего комментария…'
+                  : 'Загрузка статистики…'
+            }
+          />
         </div>
       )}
       {failed && part && <div className="mt-1 text-center text-slate-400">Не загрузилось</div>}
@@ -1036,6 +1099,50 @@ function IssueStory(props: { issueKey: string; readOnly?: boolean }) {
             <div className="text-slate-400">Нет комментария</div>
           )}
           {!props.readOnly && <QuickComment issueKey={props.issueKey} />}
+        </div>
+      )}
+      {part === 'stats' && hours && (
+        <SummaryHours
+          row={{
+            key: props.issue.key,
+            summary: props.issue.summary,
+            url: props.issue.url,
+            assignee: props.issue.assigneeDisplay || '',
+            reviewer: props.issue.reviewerDisplay || '',
+            qa: props.issue.qaDisplay || '',
+            author: props.issue.authorDisplay || '',
+            createdAt: props.issue.createdAt || null,
+            finalStatusAt: null,
+            receivedAt: null,
+            receivedStatus: '',
+            receivedSprint: '',
+            currentSprint: props.issue.sprintName || '',
+            currentStatus: props.issue.statusDisplay,
+            currentStatusAt: props.issue.statusStartTime,
+            commentCount: 0,
+            firstCommentAt: null,
+            lastCommentAt: props.issue.lastCommentUpdatedAt,
+            statusKey: props.issue.statusKey,
+            boardLocalId: props.boardLocalId,
+            columns: hours,
+            hoursLoaded: true,
+            shuffles: [],
+            emphasizeTesting: false,
+            emphasizeWork: false,
+            emphasizeReview: false,
+          }}
+          personId={props.personId}
+          personRole={props.personRole}
+          columns={props.columns}
+        />
+      )}
+      {props.sprints.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {props.sprints.map((sprint) => (
+            <span key={sprint} className="rounded bg-slate-100 px-1.5 py-px text-[10px] text-slate-600">
+              {sprint}
+            </span>
+          ))}
         </div>
       )}
     </div>

@@ -99,6 +99,14 @@ export default function SummaryDock(props: {
   personId: number | null;
   period: SummaryPeriod;
   castOn: boolean;
+  hidePerson?: boolean;
+  command?: { kind: 'view' | 'build'; n: number } | null;
+  onStatus?: (status: {
+    formedAt: string | null;
+    running: boolean;
+    startedAt: string | null;
+    durationMs: number | null;
+  }) => void;
   onPersonId: (id: number | null) => void;
   onCast: () => void;
   onOpenBoard: (boardLocalId: number) => void;
@@ -106,6 +114,8 @@ export default function SummaryDock(props: {
   onIssueHover: (issueKey: string | null, boardLocalId: number | null, trackerBoardIds: number[]) => void;
   onMatrix?: (matrix: BoardMatrix) => void;
   onCached?: () => void;
+  onRows?: (rows: SummaryRow[]) => void;
+  onError?: (msg: string | null) => void;
 }) {
   const roster = props.participants.filter((person) => !person.hidden);
   const people = roster.filter((person) => person.summary);
@@ -115,6 +125,9 @@ export default function SummaryDock(props: {
   const [total, setTotal] = useState(0);
   const [index, setIndex] = useState(0);
   const [formedAt, setFormedAt] = useState<string | null>(null);
+  const [startedAt, setStartedAt] = useState<string | null>(null);
+  const [durationMs, setDurationMs] = useState<number | null>(null);
+  const buildStartedMs = useRef<number | null>(null);
   const [coverage, setCoverage] = useState<{ from: string; to: string; complete: boolean } | null>(null);
   const viewGen = useRef(0);
   const runningRef = useRef(false);
@@ -131,7 +144,8 @@ export default function SummaryDock(props: {
   const [sort, setSort] = useState<SummarySort>(loadSummarySort);
   const [plans, setPlans] = useState(true);
   const [activity, setActivity] = useState(true);
-  const [indirect, setIndirect] = useState(true);
+  const [indirect, setIndirect] = useState(false);
+  const [other, setOther] = useState(false);
   const [peopleOrder, setPeopleOrder] = useState<number[]>(loadSummaryPeopleOrder);
   const personRef = useRef<HTMLDivElement>(null);
   const selected = roster.find((person) => person.id === props.personId) || null;
@@ -215,9 +229,9 @@ export default function SummaryDock(props: {
       (person) => !person.hidden && (person.role === 'developer' || person.role === 'qa'),
     );
     return namedRows
-      .filter((row) => cardVisible(row, selected, props.columns, people, { plans, activity, indirect }))
+      .filter((row) => cardVisible(row, selected, props.columns, people, { plans, activity, indirect, other }))
       .map((row) => (selected ? focusSummaryRow(row, selected) : row));
-  }, [namedRows, selected, props.columns, props.participants, plans, activity, indirect]);
+  }, [namedRows, selected, props.columns, props.participants, plans, activity, indirect, other]);
   const boardBadges = useMemo(
     () => summaryBoardBadges(audienceRows, props.boards),
     [audienceRows, props.boards],
@@ -322,6 +336,30 @@ export default function SummaryDock(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.boardLocalId, props.period, props.trackerBoardId, props.queueKey, props.boards, props.columns]);
 
+  useEffect(() => {
+    props.onStatus?.({ formedAt, running, startedAt, durationMs });
+    // Status is reported when the formed stamp or the run flag changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formedAt, running, startedAt, durationMs]);
+
+  useEffect(() => {
+    props.onRows?.(rows);
+    // Rows are reported when the loaded journal changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
+
+  useEffect(() => {
+    if (error) props.onError?.(error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
+
+  useEffect(() => {
+    if (!props.command) return;
+    if (props.command.kind === 'build') void build(props.period);
+    // view is handled by the period effect
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.command?.n]);
+
   async function build(period: SummaryPeriod = props.period) {
     const request = summaryRequest(period);
     if (!request) return;
@@ -336,7 +374,11 @@ export default function SummaryDock(props: {
     setIndex(0);
     setTotal(0);
     setRequests(0);
-    setFormedAt(new Date().toISOString());
+    const started = new Date().toISOString();
+    buildStartedMs.current = Date.now();
+    setStartedAt(started);
+    setDurationMs(null);
+    setFormedAt(started);
     try {
       const report = await window.api.buildSummary({ ...request, fresh: true, epoch });
       if (epoch !== epochRef.current || !report) return;
@@ -365,6 +407,7 @@ export default function SummaryDock(props: {
       if (epoch !== epochRef.current) return;
       runningRef.current = false;
       setRunning(false);
+      if (buildStartedMs.current != null) setDurationMs(Date.now() - buildStartedMs.current);
     }
   }
 
@@ -513,6 +556,7 @@ export default function SummaryDock(props: {
         </div>
       </div>
       <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-2">
+        {!props.hidePerson && (
         <button
           type="button"
           title={
@@ -535,6 +579,8 @@ export default function SummaryDock(props: {
         >
           <CastIcon className="h-3.5 w-3.5" />
         </button>
+        )}
+        {!props.hidePerson && (
         <div ref={personRef} className="relative flex min-w-0 items-center gap-1">
           <button
             type="button"
@@ -585,7 +631,7 @@ export default function SummaryDock(props: {
                     </div>
                     {group.map((person, index) => {
                       const count = namedRows.filter((row) =>
-                        cardVisible(row, person, props.columns, orderedPeople, { plans: true, activity: true, indirect: true }),
+                        cardVisible(row, person, props.columns, orderedPeople, { plans: true, activity: true, indirect: true, other: true }),
                       ).length;
                       return (
                         <div
@@ -632,7 +678,9 @@ export default function SummaryDock(props: {
             </div>
           )}
         </div>
+        )}
         <span className="mx-1 h-4 w-px shrink-0 bg-slate-300" aria-hidden />
+        {!props.hidePerson && (
         <PeriodField
           period={props.period}
           coverage={coverage}
@@ -640,6 +688,7 @@ export default function SummaryDock(props: {
           onFetch={(period) => void build(period)}
           disabled={running || props.boardLocalId == null}
         />
+        )}
         <div className="ml-auto flex min-w-0 items-center gap-1">
           <div className="flex h-6 min-w-0 max-w-[10rem] items-center">
             <EpicFilter options={epicChoices} selected={epicKey} onSelect={setEpicKey} />
@@ -702,18 +751,29 @@ export default function SummaryDock(props: {
                 onClick={() => setPlans((on) => !on)}
               >
                 <TargetIcon className="h-3 w-3" />
-                Планы
+                Цели
               </button>
               {selected && (
                 <button
                   type="button"
                   aria-pressed={indirect}
-                  title="Не исполнитель, не ревьюер, не тестировщик и не автор, описание не менял, но менял людей, Story Points или комментарии"
+                  title="Менеджерские действия и действия в задачах, где участник не держал роль"
                   className={summaryToggleClass(indirect, false, 'primary')}
                   onClick={() => setIndirect((on) => !on)}
                 >
                   <TvIcon className="h-3 w-3" />
                   Косвенно
+                </button>
+              )}
+              {selected && (
+                <button
+                  type="button"
+                  aria-pressed={other}
+                  title="Задачи участника, которые не вошли в цели, активность и косвенно"
+                  className={summaryToggleClass(other, false, 'primary')}
+                  onClick={() => setOther((on) => !on)}
+                >
+                  Прочее
                 </button>
               )}
             </div>
@@ -883,7 +943,7 @@ function todayIso(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-function PeriodField(props: {
+export function PeriodField(props: {
   period: SummaryPeriod;
   coverage: { from: string; to: string; complete: boolean } | null;
   onChange: (period: SummaryPeriod) => void;
@@ -2018,11 +2078,15 @@ function splitRole(list: string[] | undefined, current: string): { current: stri
 
 function summaryFrame(row: SummaryRow, person: Developer | null, columns: BoardColumnConfig[]): SummaryFrame {
   if (columnOf(row, columns)?.ownerRole === 'developer') return 'success';
-  if (cardKind(row, person, columns) === 'activity') return 'gold';
+  if (person && (row.otherIds || []).includes(person.id) && !(row.workIds || []).includes(person.id) && !(row.goalIds || []).includes(person.id) && !(row.indirectIds || []).includes(person.id)) {
+    return 'plain';
+  }
+  if (cardKind(row, person, columns) === 'activity' || cardKind(row, person, columns) === 'plan') return 'gold';
+  if (person && (row.indirectIds || []).includes(person.id)) return 'gold';
   return 'plain';
 }
 
-const SummaryNote = forwardRef(function SummaryNote(
+export const SummaryNote = forwardRef(function SummaryNote(
   props: {
     note: string;
     editing: boolean;
@@ -2132,7 +2196,7 @@ function ownStay(
   return { own, total, split: true };
 }
 
-function SummaryHours(props: {
+export function SummaryHours(props: {
   row: SummaryRow;
   personId: number | null;
   personRole: Developer['role'] | null;
@@ -2360,6 +2424,9 @@ function standsWith(column: BoardColumnConfig, row: SummaryRow, person: Develope
 function cardKind(row: SummaryRow, person: Developer | null, columns: BoardColumnConfig[]): CardKind | null {
   const column = columnOf(row, columns);
   if (!person) return hadActivity(row) ? 'activity' : 'plan';
+  if ((row.workIds || []).includes(person.id)) return 'activity';
+  if ((row.goalIds || []).includes(person.id)) return 'plan';
+  if (row.workIds || row.goalIds) return null;
   if ((row.changedByIds || []).includes(person.id)) return 'activity';
   if (column?.ownerRole && column.ownerRole === person.role && standsWith(column, row, person)) {
     return hadActivity(row) ? 'activity' : 'plan';
@@ -2368,16 +2435,47 @@ function cardKind(row: SummaryRow, person: Developer | null, columns: BoardColum
   return null;
 }
 
+export function summaryCardVisible(
+  row: SummaryRow,
+  person: Developer | null,
+  columns: BoardColumnConfig[],
+  people: Developer[],
+  flags: { plans: boolean; activity: boolean; indirect: boolean; other?: boolean },
+): boolean {
+  return cardVisible(row, person, columns, people, flags);
+}
+
+export function summaryHoldBasket(
+  row: SummaryRow,
+  person: Developer | null,
+  columns: BoardColumnConfig[],
+  people: Developer[],
+  flags: { plans: boolean; activity: boolean; indirect: boolean; other?: boolean },
+): 'indirect' | 'other' | null {
+  if (!person) return null;
+  if (cardVisible(row, person, columns, people, flags)) return null;
+  if (cardVisible(row, person, columns, people, { ...flags, indirect: true })) return 'indirect';
+  if (cardVisible(row, person, columns, people, { ...flags, other: true })) return 'other';
+  return null;
+}
+
 function cardVisible(
   row: SummaryRow,
   person: Developer | null,
   columns: BoardColumnConfig[],
   people: Developer[],
-  flags: { plans: boolean; activity: boolean; indirect: boolean },
+  flags: { plans: boolean; activity: boolean; indirect: boolean; other?: boolean },
 ): boolean {
   if (!person) {
     if (hadActivity(row)) return flags.activity;
     return flags.plans && people.some((item) => isPlanFor(columnOf(row, columns), row, item));
+  }
+  if (row.workIds || row.goalIds || row.otherIds) {
+    if ((row.workIds || []).includes(person.id) && flags.activity) return true;
+    if ((row.goalIds || []).includes(person.id) && flags.plans) return true;
+    if ((row.indirectIds || []).includes(person.id) && flags.indirect) return true;
+    if ((row.otherIds || []).includes(person.id) && flags.other) return true;
+    return false;
   }
   if ((row.indirectIds || []).includes(person.id)) return flags.indirect;
   const kind = cardKind(row, person, columns);

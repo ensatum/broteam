@@ -25,7 +25,7 @@ import {
 } from '@shared/loadMeter';
 import { describeMatrix } from '@shared/matrixShape';
 import { sessionLog } from '../sessionLog';
-import { PENDING_COLUMN, cellMissingBadges, cellTimeWarn, finalColumnKeys, issueIsBoardDone, issueIsDone, issueTimeWarn } from '@shared/columnMeta';
+import { PENDING_COLUMN, cellDeadlineTone, cellMissingBadges, finalColumnKeys, issueDeadlineTone, issueIsBoardDone, issueIsDone, isIssueStale } from '@shared/columnMeta';
 import { staleNewTaskNote, changeStillOpen } from '@shared/issueChanges';
 import { storyPointsTotal, type StoryPointsSum } from '@shared/storyPoints';
 import { isAboveNormalPriority } from '@shared/priority';
@@ -33,15 +33,15 @@ import { invalidateIssueStories } from '../issueStoryCache';
 import IssuePanel from '../components/IssuePanel';
 import { PointsSumBadge } from '../components/StoryPointsControl';
 import { LoadTrack } from '../components/LoadTrack';
-import SummaryDock from '../components/SummaryDock';
+import SummaryDock, { PeriodField, summaryCardVisible, summaryHoldBasket } from '../components/SummaryDock';
+import { BoardWidgets } from '../components/BoardWidgets';
 import { RunSpinner, stopBoardRefresh } from '../components/ApiRunControls';
 import { InstantTip, showTitleIfCut } from '../components/InstantTip';
 import { ConsoleDock } from '../components/ConsoleDock';
 import { attachFadeHost, fadeThen, hideWorkBusy, reapplyFade, showWorkBusy } from '../contentFade';
-import { defaultSummaryPeriod, type SummaryPeriod } from '@shared/summary';
+import { defaultSummaryPeriod, type SummaryPeriod, type SummaryRow } from '@shared/summary';
 import TodoPanel from '../components/TodoPanel';
 import {
-  BookmarkIcon,
   ClipboardIcon,
   PaperclipIcon,
   SlashIcon,
@@ -104,6 +104,39 @@ function loadRightTool(): RightTool {
 
 function saveRightToolLocal(tool: RightTool): void {
   localStorage.setItem(RIGHT_TOOL_KEY, tool);
+}
+
+function loadFlag(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch {
+    /* ignore broken storage */
+  }
+  return fallback;
+}
+
+function saveFlag(key: string, value: boolean): void {
+  localStorage.setItem(key, value ? '1' : '0');
+}
+
+function loadViewPerson(): number | null {
+  try {
+    const raw = localStorage.getItem('broteam.viewPerson');
+    const id = raw ? Number(raw) : NaN;
+    return Number.isFinite(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadListLines(): 'one' | 'two' {
+  try {
+    return localStorage.getItem('broteam.listLines') === 'one' ? 'one' : 'two';
+  } catch {
+    return 'two';
+  }
 }
 const FILTER_GROUPS_KEY = 'broteam.filterGroups';
 const LEFT_FILTERS_KEY = 'broteam.leftFilters';
@@ -607,8 +640,6 @@ export default function BoardPage(props: Props) {
   }, []);
   const [rightTool, setRightToolState] = useState<RightTool>(loadRightTool);
   const rightToolTouched = useRef(false);
-  const summaryOpen = rightTool === 'summary';
-  const draftsOpen = rightTool !== 'off';
   const [draftsFraction, setDraftsFraction] = useState(() => loadBoardLayout().draftsFraction);
   const [filtersWidth, setFiltersWidth] = useState(() => loadBoardLayout().filtersWidth);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -660,7 +691,6 @@ export default function BoardPage(props: Props) {
   const [activeIcon, setActiveIcon] = useState<CellBadgeKind | null>(null);
   const [pinnedIcons, setPinnedIcons] = useState<Set<CellBadgeKind>>(() => new Set());
   const noteOn = activeIcon === 'note' || pinnedIcons.has('note');
-  const bookmarkOn = activeIcon === 'bookmark' || pinnedIcons.has('bookmark');
   const missingPointsOn = activeIcon === 'points' || pinnedIcons.has('points');
   const missingReviewerOn = activeIcon === 'reviewer' || pinnedIcons.has('reviewer');
   const missingQaOn = activeIcon === 'tester' || pinnedIcons.has('tester');
@@ -708,15 +738,32 @@ export default function BoardPage(props: Props) {
   const [appliedIcon, setAppliedIcon] = useState<CellBadgeKind | null>(null);
   const [appliedPinnedIcons, setAppliedPinnedIcons] = useState<Set<CellBadgeKind>>(() => new Set());
   const [appliedShowDone, setAppliedShowDone] = useState(loadShowDone);
-  const [summaryPersonId, setSummaryPersonId] = useState<number | null>(null);
-  const [castOn, setCastOn] = useState(false);
-  const castPersonId = castOn ? summaryPersonId : null;
+  const [summaryPersonId, setSummaryPersonId] = useState<number | null>(() => loadViewPerson());
+  const castPersonId = summaryPersonId;
+  const [summaryMode, setSummaryMode] = useState(() => loadFlag('broteam.summaryMode', false));
+  const [widgetsOpen, setWidgetsOpen] = useState(() => loadFlag('broteam.widgetsOpen', true));
+  const [listLines, setListLines] = useState<'one' | 'two'>(() => loadListLines());
+  const [pickedIssueKey, setPickedIssueKey] = useState<string | null>(null);
+  const [summaryRows, setSummaryRows] = useState<SummaryRow[]>([]);
+  const [summaryActivity, setSummaryActivity] = useState(true);
+  const [summaryPlans, setSummaryPlans] = useState(true);
+  const [summaryIndirect, setSummaryIndirect] = useState(false);
+  const [summaryOther, setSummaryOther] = useState(false);
+  const [heldBasket, setHeldBasket] = useState<'indirect' | 'other' | null>(null);
+  const summarySelectOnce = useRef(false);
+  const summaryOpen = summaryMode;
+  const draftsOpen = rightTool === 'drafts';
   const [summaryPeriod, setSummaryPeriod] = useState<SummaryPeriod>(defaultSummaryPeriod);
+  const [summaryCmd, setSummaryCmd] = useState<{ kind: 'view' | 'build'; n: number } | null>(null);
+  const [summaryFormedAt, setSummaryFormedAt] = useState<string | null>(null);
+  const [summaryRunning, setSummaryRunning] = useState(false);
+  const [summaryStartedAt, setSummaryStartedAt] = useState<string | null>(null);
+  const [summaryDurationMs, setSummaryDurationMs] = useState<number | null>(null);
+  const [summaryNow, setSummaryNow] = useState(() => Date.now());
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [consoleHeight, setConsoleHeight] = useState(220);
   const [filterGroupOpen, setFilterGroupOpen] = useState(initialLeft.groups);
   const noteFilter = appliedIcon === 'note' || appliedPinnedIcons.has('note');
-  const bookmarkFilter = appliedIcon === 'bookmark' || appliedPinnedIcons.has('bookmark');
   const missingPointsFilter = appliedIcon === 'points' || appliedPinnedIcons.has('points');
   const missingReviewerFilter = appliedIcon === 'reviewer' || appliedPinnedIcons.has('reviewer');
   const missingQaFilter = appliedIcon === 'tester' || appliedPinnedIcons.has('tester');
@@ -754,8 +801,10 @@ export default function BoardPage(props: Props) {
   const boardQueueKey =
     props.boards.find((board) => board.id === props.activeBoardId)?.queueKey || '';
   const [editSlot, setEditSlot] = useState<HTMLElement | null>(null);
+  const [personSlot, setPersonSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     setEditSlot(document.getElementById('board-edit-anchor'));
+    setPersonSlot(document.getElementById('board-person-anchor'));
   }, []);
   const editSnap = useRef<{
     filtersOpen: boolean;
@@ -823,6 +872,8 @@ export default function BoardPage(props: Props) {
   const [tableFraction, setTableFraction] = useState(() => loadBoardLayout().tableFraction);
   const [tablePref, setTablePref] = useState<TablePref>(loadTableMode);
   const [tableShown, setTableShown] = useState(loadTableShown);
+  const listOnRight = issuesOpen && (tableShown || widgetsOpen) && !draftsOpen;
+  const listInCenter = issuesOpen && !tableShown && !widgetsOpen && !draftsOpen;
   const [holdHidden, setHoldHidden] = useState(false);
   const [dropColKey, setDropColKey] = useState<string | null>(null);
   const [dropDevId, setDropDevId] = useState<number | null>(null);
@@ -1979,8 +2030,50 @@ export default function BoardPage(props: Props) {
     return selection?.kind === 'todos' && selection.developerId === developerId;
   }
 
+  function pickIssueFromWidget(issue: TrackerIssue) {
+    if (!matrix) return;
+    for (const row of matrix.developers) {
+      for (const column of matrix.columns) {
+        const list = row.issuesByColumn[column.statusKey] || [];
+        if (!list.some((item) => item.key === issue.key)) continue;
+        setIssuesOpen(true);
+        setRightTool('off');
+        setPickedIssueKey(issue.key);
+        setHighlightIssueKey(issue.key);
+        if (summaryMode && summaryFormedAt) {
+          const row = summaryRows.find((item) => item.key === issue.key);
+          const person = props.participants.find((item) => item.id === summaryPersonId) || null;
+          const people = props.participants.filter((item) => item.summary && !item.hidden);
+          setHeldBasket(
+            row
+              ? summaryHoldBasket(row, person, props.columns, people, {
+                  plans: summaryPlans,
+                  activity: summaryActivity,
+                  indirect: summaryIndirect,
+                  other: summaryOther,
+                })
+              : null,
+          );
+        } else {
+          setHeldBasket(null);
+        }
+        setSelection({
+          kind: 'issues',
+          developerId: row.developer.id,
+          developerName: row.developer.displayName,
+          statusKey: column.statusKey,
+          issues: list,
+        });
+        return;
+      }
+    }
+  }
+
   function choose(next: CellSelection, icon: CellBadgeKind | 'clear' = 'changes') {
+    setRightTool('off');
     setIssuesOpen(true);
+    setPickedIssueKey(null);
+    setHeldBasket(null);
     setSelection(next);
     if (icon === 'clear') {
       if (activeIcon != null) {
@@ -2511,14 +2604,39 @@ export default function BoardPage(props: Props) {
     );
   }
 
-  const castPersonWatch = useRef({ on: false, id: null as number | null });
+  const castPersonWatch = useRef({ id: null as number | null });
   useEffect(() => {
     const prev = castPersonWatch.current;
-    castPersonWatch.current = { on: castOn, id: castPersonId };
-    if (!prev.on || !castOn) return;
-    if (prev.id == null || castPersonId == null || prev.id === castPersonId) return;
+    castPersonWatch.current = { id: castPersonId };
+    if (summaryPersonId == null) localStorage.removeItem('broteam.viewPerson');
+    else localStorage.setItem('broteam.viewPerson', String(summaryPersonId));
+    saveFlag('broteam.summaryMode', summaryMode);
+    saveFlag('broteam.widgetsOpen', widgetsOpen);
+    localStorage.setItem('broteam.listLines', listLines);
+    if (prev.id === castPersonId) return;
+    if (castPersonId == null) return;
     selectAllTasks();
-  }, [castOn, castPersonId]);
+  }, [castPersonId, summaryPersonId, summaryMode, widgetsOpen, listLines]);
+
+  useEffect(() => {
+    if (!summaryMode) {
+      summarySelectOnce.current = false;
+      setHeldBasket(null);
+      return;
+    }
+    if (!matrix || summarySelectOnce.current) return;
+    summarySelectOnce.current = true;
+    setIssuesOpen(true);
+    setRightTool('off');
+    selectAllTasks();
+  }, [summaryMode, matrix]);
+
+  useEffect(() => {
+    if (!summaryRunning) return;
+    setSummaryNow(Date.now());
+    const id = window.setInterval(() => setSummaryNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [summaryRunning]);
 
   function chooseBoardScope(scope: BoardScope) {
     showWorkBusy();
@@ -2721,7 +2839,8 @@ export default function BoardPage(props: Props) {
 
   function resetEveryFilter() {
     if (reorderMode) leaveReorder();
-    setCastOn(false);
+    setSummaryPersonId(null);
+    localStorage.removeItem('broteam.viewPerson');
     clearStoredFilterChoices(filterOwnerRef.current, filterGroupOpen);
     clearFadePreview();
     fadeThen(() => {
@@ -2819,6 +2938,17 @@ export default function BoardPage(props: Props) {
           </button>
         </div>,
         editSlot,
+      )
+    : null;
+
+  const personPicker = personSlot
+    ? createPortal(
+        <PersonViewPick
+          people={props.participants.filter((person) => person.summary && !person.hidden)}
+          personId={summaryPersonId}
+          onPersonId={setSummaryPersonId}
+        />,
+        personSlot,
       )
     : null;
 
@@ -3062,15 +3192,17 @@ export default function BoardPage(props: Props) {
       columns={props.columns}
       personId={summaryPersonId}
       period={summaryPeriod}
-      castOn={castOn}
-      onPersonId={(id) => {
-        setSummaryPersonId(id);
-        if (id == null) setCastOn(false);
+      castOn={false}
+      hidePerson
+      command={summaryCmd}
+      onStatus={(status) => {
+        setSummaryFormedAt(status.formedAt);
+        setSummaryRunning(status.running);
+        setSummaryStartedAt(status.startedAt);
+        setSummaryDurationMs(status.durationMs);
       }}
-      onCast={() => {
-        if (summaryPersonId == null && !castOn) return;
-        setCastOn((on) => !on);
-      }}
+      onPersonId={setSummaryPersonId}
+      onCast={() => undefined}
       onOpenBoard={(id) => {
         if (id == null) return;
         setTableShown(true);
@@ -3082,6 +3214,8 @@ export default function BoardPage(props: Props) {
         if (props.readOnly) return;
         props.onMatrixChange(next);
       }}
+      onRows={setSummaryRows}
+      onError={props.onError}
       onIssueHover={(issueKey, boardLocalId, trackerBoardIds) => {
         if (!issueKey) {
           setHighlightIssueKey(null);
@@ -3126,21 +3260,25 @@ export default function BoardPage(props: Props) {
           </button>
         </div>
         <DraftsSide
-          open={draftsOpen}
+          open={draftsOpen || issuesOpen}
           width={
             rowWidth > 0
               ? Math.min(
                   Math.max(0, rowWidth - LEFT_RAIL_PX - RIGHT_RAIL_PX),
-                  Math.max(summaryOpen ? SUMMARY_MIN_PX : DRAFTS_MIN_PX, Math.round(rowWidth * draftsFraction)),
+                  Math.max(DRAFTS_MIN_PX, Math.round(rowWidth * draftsFraction)),
                 )
               : 420
           }
-          summary={summaryOpen}
+          summary={false}
+          list={issuesOpen && !draftsOpen}
+          issuesOpen={issuesOpen}
+          onToggleIssues={() => {
+            setRightTool('off');
+            setIssuesOpen((open) => !open);
+          }}
           onOpenChange={(open) => {
             setRightTool(open ? 'drafts' : 'off');
-          }}
-          onToggleSummary={() => {
-            setRightTool(summaryOpen ? 'off' : 'summary');
+            if (open) setIssuesOpen(false);
           }}
           summaryPanel={summaryPanel}
           onResizeStart={startPanelResize}
@@ -3151,6 +3289,7 @@ export default function BoardPage(props: Props) {
         />
       </div>
       <ConsoleDock open={consoleOpen} height={consoleHeight} onHeight={setConsoleHeight} />
+      {summaryMode && summaryPanel ? <div className="hidden">{summaryPanel}</div> : null}
       </div>
     );
   }
@@ -3228,14 +3367,14 @@ export default function BoardPage(props: Props) {
   const fullHeaderPx = FULL_HEADER_PX * headerUnits;
   const compactHeaderPx = COMPACT_HEADER_PX * headerUnits;
   const compactW = tableWidth(dataCols, COMPACT_COL_PX);
-  const panelFloor = summaryOpen ? SUMMARY_MIN_PX : DRAFTS_MIN_PX;
+  const panelFloor = DRAFTS_MIN_PX;
   const panelWanted =
     rowWidth > 0 ? Math.round(Math.max(panelFloor, rowWidth * draftsFraction)) : Math.max(420, panelFloor);
   const panelRoom =
     rowWidth > 0
-      ? Math.max(0, rowWidth - (filtersOpen ? DRAFTS_MIN_PX + LEFT_RAIL_PX : LEFT_RAIL_PX) - RIGHT_RAIL_PX)
+      ? Math.max(0, rowWidth - LEFT_RAIL_PX - RIGHT_RAIL_PX)
       : panelWanted;
-  const panelShown = draftsOpen || summaryOpen;
+  const panelShown = draftsOpen || listOnRight;
   const panelWidth = panelShown
     ? Math.max(panelFloor, Math.min(panelRoom, panelWanted))
     : panelWanted;
@@ -3405,15 +3544,45 @@ export default function BoardPage(props: Props) {
     if (boardScope === 'critical') return isAboveNormalPriority(issue);
     return true;
   });
-  const listedIssues =
+  const cellListedIssues =
     boardScope === 'done' || appliedShowDone
       ? scopedIssues
       : scopedIssues.filter((issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys));
+  const summaryPerson = props.participants.find((person) => person.id === summaryPersonId) || null;
+  const summaryPeople = props.participants.filter((person) => person.summary && !person.hidden);
+  const summaryFlags = {
+    plans: summaryPlans,
+    activity: summaryActivity,
+    indirect: summaryIndirect || heldBasket === 'indirect',
+    other: summaryOther || heldBasket === 'other',
+  };
+  const summaryByKey = new Map(summaryRows.map((row) => [row.key, row]));
+  const listedIssues =
+    summaryMode && summaryFormedAt
+      ? cellListedIssues.filter((issue) => {
+          if (pickedIssueKey && issue.key === pickedIssueKey) return true;
+          const row = summaryByKey.get(issue.key);
+          if (!row) return false;
+          return summaryCardVisible(row, summaryPerson, props.columns, summaryPeople, summaryFlags);
+        })
+      : cellListedIssues;
+  const summaryKeys =
+    summaryMode && summaryFormedAt
+      ? new Set(
+          summaryRows
+            .filter((row) =>
+              summaryCardVisible(row, summaryPerson, props.columns, summaryPeople, {
+                plans: true,
+                activity: true,
+                indirect: true,
+                other: true,
+              }),
+            )
+            .map((row) => row.key),
+        )
+      : undefined;
   const detailNoteCount = uniqueIssueCount(listedIssues, (issue) =>
     Boolean(sourceMatrix.issueNotes[issue.key]?.trim()),
-  );
-  const detailBookmarkCount = uniqueIssueCount(listedIssues, (issue) =>
-    Boolean(sourceMatrix.issueBookmarks?.[issue.key]),
   );
   const detailMissingPointsCount = uniqueIssueCount(listedIssues, (issue) => issue.storyPoints === null);
   const detailMissingReviewerCount = uniqueIssueCount(
@@ -3423,7 +3592,7 @@ export default function BoardPage(props: Props) {
   const detailMissingQaCount = uniqueIssueCount(listedIssues, (issue) => !issue.qaDisplay?.trim());
   const detailTimeWarnCount = uniqueIssueCount(
     listedIssues,
-    (issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys) && issueTimeWarn(issue) != null,
+    (issue) => !issueIsBoardDone(issue, doneStatusKeys, finalKeys) && issueDeadlineTone(issue) != null,
   );
   const detailHighPriorityCount = uniqueIssueCount(listedIssues, (issue) => isAboveNormalPriority(issue));
   const detailOtherSprintCount = uniqueIssueCount(
@@ -3463,13 +3632,12 @@ export default function BoardPage(props: Props) {
       listedIssues
         .filter((issue) => {
           if (noteFilter && !sourceMatrix.issueNotes[issue.key]?.trim()) return false;
-          if (bookmarkFilter && !sourceMatrix.issueBookmarks?.[issue.key]) return false;
           if (missingPointsFilter && issue.storyPoints !== null) return false;
           if (missingReviewerFilter && issue.reviewerDisplay?.trim()) return false;
           if (missingQaFilter && issue.qaDisplay?.trim()) return false;
           if (
             timeWarnFilter &&
-            (issueIsBoardDone(issue, doneStatusKeys, finalKeys) || issueTimeWarn(issue) == null)
+            (issueIsBoardDone(issue, doneStatusKeys, finalKeys) || issueDeadlineTone(issue) == null)
           ) {
             return false;
           }
@@ -3512,9 +3680,7 @@ export default function BoardPage(props: Props) {
         });
       }}
       noteCount={detailNoteCount}
-      bookmarkCount={detailBookmarkCount}
       noteFilter={noteOn}
-      bookmarkFilter={bookmarkOn}
       missingPointsFilter={missingPointsOn}
       missingReviewerFilter={missingReviewerOn}
       missingQaFilter={missingQaOn}
@@ -3523,7 +3689,6 @@ export default function BoardPage(props: Props) {
       otherSprintFilter={otherSprintOn}
       changesFilter={changesOn}
       listNoteFilter={noteFilter}
-      listBookmarkFilter={bookmarkFilter}
       listMissingPointsFilter={missingPointsFilter}
       listMissingReviewerFilter={missingReviewerFilter}
       listMissingQaFilter={missingQaFilter}
@@ -3541,7 +3706,6 @@ export default function BoardPage(props: Props) {
       highPriorityCount={detailHighPriorityCount}
       otherSprintCount={detailOtherSprintCount}
       notePinned={pinnedIcons.has('note')}
-      bookmarkPinned={pinnedIcons.has('bookmark')}
       pointsPinned={pinnedIcons.has('points')}
       reviewerPinned={pinnedIcons.has('reviewer')}
       qaPinned={pinnedIcons.has('tester')}
@@ -3549,7 +3713,6 @@ export default function BoardPage(props: Props) {
       priorityPinned={pinnedIcons.has('priority')}
       sprintPinned={pinnedIcons.has('sprint')}
       onToggleNoteFilter={() => clickIconFilter('note')}
-      onToggleBookmarkFilter={() => clickIconFilter('bookmark')}
       onToggleMissingPoints={() => clickIconFilter('points')}
       onToggleMissingReviewer={() => clickIconFilter('reviewer')}
       onToggleMissingQa={() => clickIconFilter('tester')}
@@ -3559,7 +3722,6 @@ export default function BoardPage(props: Props) {
       onToggleChangesFilter={() => clickIconFilter('changes')}
       changesPinned={pinnedIcons.has('changes')}
       onPinNoteFilter={() => pinIconFilter('note')}
-      onPinBookmarkFilter={() => pinIconFilter('bookmark')}
       onPinMissingPoints={() => pinIconFilter('points')}
       onPinMissingReviewer={() => pinIconFilter('reviewer')}
       onPinMissingQa={() => pinIconFilter('tester')}
@@ -3581,6 +3743,58 @@ export default function BoardPage(props: Props) {
       }}
       onExpandAll={() => setExpandedKeys(new Set(visibleIssueKeys))}
       onCollapseAll={() => setExpandedKeys(new Set())}
+      listLines={listLines}
+      pickedIssueKey={pickedIssueKey}
+      summaryKeys={summaryKeys}
+      boardLocalId={props.activeBoardId}
+      hoursPersonId={summaryPersonId}
+      hoursPersonRole={props.participants.find((person) => person.id === summaryPersonId)?.role ?? null}
+      summaryRows={summaryRows}
+      onLoadHours={async (issueKey) => {
+        if (props.activeBoardId == null) return [];
+        const board = props.boards.find((item) => item.id === props.activeBoardId);
+        return window.api.loadSummaryHours(
+          {
+            boardLocalId: props.activeBoardId,
+            trackerBoardId: board?.trackerBoardId ?? null,
+            queueKey: board?.queueKey || '',
+            participant: null,
+            period: summaryPeriod,
+            boards: props.boards
+              .filter((item) => item.enabled)
+              .map((item) => ({
+                boardLocalId: item.id,
+                trackerBoardId: item.trackerBoardId,
+                queueKey: item.queueKey,
+                name: item.name,
+                alias: item.alias || '',
+                color: item.color || '',
+              })),
+            columns: props.columns
+              .filter((column) => column.enabled)
+              .map((column) => ({
+                statusKey: column.statusKey,
+                alias: column.alias,
+                statusDisplay: column.statusDisplay,
+                columnName: column.columnName,
+                duty: column.duty,
+                ownerRole: column.ownerRole,
+                boardLocalId: column.boardLocalId,
+                sourceStatuses: column.sourceStatuses,
+              })),
+          },
+          issueKey,
+          props.activeBoardId,
+        );
+      }}
+      onOneLine={() => {
+        setListLines('one');
+        setExpandedKeys(new Set());
+      }}
+      onTwoLines={() => {
+        setListLines('two');
+        setExpandedKeys(new Set());
+      }}
       listSort={listSort}
       onListSort={changeListSort}
       filterEpoch={listFilterEpoch}
@@ -3624,6 +3838,7 @@ export default function BoardPage(props: Props) {
   return (
     <>
       {editButton}
+      {personPicker}
       {modeMenuOpen &&
         createPortal(
           <div
@@ -3714,17 +3929,17 @@ export default function BoardPage(props: Props) {
               )}
             </RailButton>
             <RailButton
-              title="Задачи"
-              pressed={issuesOpen}
-              onClick={() => setIssuesOpen((open) => !open)}
+              title={widgetsOpen ? 'Скрыть виджеты' : 'Показать виджеты'}
+              pressed={widgetsOpen}
               className="mt-auto"
+              onClick={() => setWidgetsOpen((open) => !open)}
             >
-              <InboxIcon className="h-4 w-4" />
+              <ActivityIcon className="h-4 w-4" />
             </RailButton>
           </div>
         {filtersOpen && (
           <aside
-            className="relative flex h-full shrink-0 flex-col overflow-hidden border-r border-slate-200 bg-white shadow-[2px_0_4px_-2px_rgba(15,23,42,0.18)]"
+            className="absolute left-11 top-0 z-40 flex h-full flex-col overflow-hidden border-r border-slate-200 bg-white shadow-[2px_0_8px_-2px_rgba(15,23,42,0.28)]"
             style={{ width: DRAFTS_MIN_PX }}
           >
             <div className="flex h-8 shrink-0 items-center gap-1 border-b border-slate-200 px-2">
@@ -4122,20 +4337,124 @@ export default function BoardPage(props: Props) {
                   {boardTotals.total}
                 </button>
               </InstantTip>
+              <button
+                type="button"
+                aria-pressed={summaryMode}
+                className={`ml-1 inline-flex h-5 items-center rounded px-1.5 text-[10px] font-semibold ${
+                  summaryMode ? 'bg-amber-200 text-amber-950' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+                onClick={() => setSummaryMode((on) => !on)}
+              >
+                Сводка
+              </button>
             </div>
           </div>}
           {castPersonId != null && (tableShown || issuesOpen) && (
             <div className="flex h-6 shrink-0 items-center gap-2 border-b border-sky-200 bg-sky-50 px-2 text-[11px] text-sky-950">
               <span className="min-w-0 truncate">
-                Включен режим трансляции сводки для участника{' '}
+                Просмотр участника:{' '}
                 {props.participants.find((person) => person.id === castPersonId)?.displayName ||
                   props.participants.find((person) => person.id === castPersonId)?.login}
               </span>
               <button
                 type="button"
-                title="Выключить трансляцию"
+                title="Показать всех"
                 className="ml-auto inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-sky-800 hover:bg-sky-100"
-                onClick={() => setCastOn(false)}
+                onClick={() => setSummaryPersonId(null)}
+              >
+                <XIcon className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+          {summaryMode && (
+            <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-950">
+              <span className="font-semibold">Сводка</span>
+              <PeriodField
+                period={summaryPeriod}
+                coverage={null}
+                onChange={setSummaryPeriod}
+                onFetch={() => setSummaryCmd({ kind: 'build', n: Date.now() })}
+              />
+              <button
+                type="button"
+                className="h-6 rounded border border-slate-300 bg-white px-1.5 text-slate-700"
+                onClick={() => setSummaryCmd({ kind: 'view', n: Date.now() })}
+              >
+                Посмотреть
+              </button>
+              <button
+                type="button"
+                className="h-6 rounded border border-emerald-600 bg-emerald-600 px-1.5 font-medium text-white"
+                onClick={() => setSummaryCmd({ kind: 'build', n: Date.now() })}
+              >
+                Сформировать
+              </button>
+              <span className="text-slate-500">
+                {summaryRunning && summaryStartedAt
+                  ? `сбор с ${new Date(summaryStartedAt).toLocaleTimeString('ru-RU')}, идёт ${formatDuration(summaryNow - Date.parse(summaryStartedAt))}`
+                  : summaryFormedAt
+                    ? `собрана ${new Date(summaryFormedAt).toLocaleString('ru-RU')}${
+                        summaryDurationMs != null ? `, за ${formatDuration(summaryDurationMs)}` : ''
+                      }`
+                    : 'не собрана'}
+              </span>
+              <button
+                type="button"
+                aria-pressed={summaryActivity}
+                className={`h-6 rounded px-1.5 ${summaryActivity ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
+                onClick={() => setSummaryActivity((on) => !on)}
+              >
+                Активность
+              </button>
+              <button
+                type="button"
+                aria-pressed={summaryPlans}
+                className={`h-6 rounded px-1.5 ${summaryPlans ? 'bg-sky-700 text-white' : 'border border-slate-300 bg-white text-slate-700'}`}
+                onClick={() => setSummaryPlans((on) => !on)}
+              >
+                Цели
+              </button>
+              {summaryPersonId != null && (
+                <button
+                  type="button"
+                  aria-pressed={summaryIndirect || heldBasket === 'indirect'}
+                  className={`h-6 rounded px-1.5 ${
+                    summaryIndirect || heldBasket === 'indirect'
+                      ? 'bg-sky-700 text-white'
+                      : 'border border-slate-300 bg-white text-slate-700'
+                  }`}
+                  onClick={() => {
+                    const on = summaryIndirect || heldBasket === 'indirect';
+                    setHeldBasket((held) => (held === 'indirect' ? null : held));
+                    setSummaryIndirect(!on);
+                  }}
+                >
+                  Косвенно
+                </button>
+              )}
+              {summaryPersonId != null && (
+                <button
+                  type="button"
+                  aria-pressed={summaryOther || heldBasket === 'other'}
+                  className={`h-6 rounded px-1.5 ${
+                    summaryOther || heldBasket === 'other'
+                      ? 'bg-sky-700 text-white'
+                      : 'border border-slate-300 bg-white text-slate-700'
+                  }`}
+                  onClick={() => {
+                    const on = summaryOther || heldBasket === 'other';
+                    setHeldBasket((held) => (held === 'other' ? null : held));
+                    setSummaryOther(!on);
+                  }}
+                >
+                  Прочее
+                </button>
+              )}
+              <button
+                type="button"
+                title="Выключить сводку"
+                className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded text-amber-900 hover:bg-amber-100"
+                onClick={() => setSummaryMode(false)}
               >
                 <XIcon className="h-3 w-3" />
               </button>
@@ -4155,11 +4474,15 @@ export default function BoardPage(props: Props) {
             </div>
           )}
           {paintStage === 'rails' || tableMode === 'hidden' ? (
-            paintStage !== 'rails' && refreshOnThisBoard ? <div className="relative min-h-0 flex-1">{refreshVeil}</div> : <div className="min-h-0 flex-1 bg-white" />
+            widgetsOpen && paintStage !== 'rails' ? null : paintStage !== 'rails' && refreshOnThisBoard ? (
+              <div className="relative min-h-0 flex-1">{refreshVeil}</div>
+            ) : (
+              <div className="min-h-0 flex-1 bg-white" />
+            )
           ) : (
           <div
             className="bro-boot-in flex min-h-0 flex-col overflow-hidden"
-            style={issuesOpen ? { flex: `${tableFraction} 1 0%` } : { flex: '1 1 auto' }}
+            style={{ flex: '1 1 auto' }}
           >
           <div className="relative h-full min-h-0">
           <div
@@ -4689,12 +5012,9 @@ export default function BoardPage(props: Props) {
                         const dropKey = grouped ? slot.columns[0]?.statusKey || c.statusKey : c.statusKey;
                         const badges = cellMissingBadges(issues, c);
                         const activeIssues = issues.filter((i) => !issueIsBoardDone(i, doneStatusKeys, finalKeys));
-                        const timeWarn = cellTimeWarn(activeIssues);
+                        const timeWarn = cellDeadlineTone(activeIssues);
                         const hasNote = issues.some(
                           (i) => Boolean(sourceMatrix?.issueNotes[i.key]?.trim()),
-                        );
-                        const bookmarked = issues.some(
-                          (i) => Boolean(sourceMatrix?.issueBookmarks?.[i.key]),
                         );
                         const pastSprint = activeIssues.some(
                           (i) => i.sprintId != null && i.sprintId !== currentSprintId,
@@ -4707,12 +5027,11 @@ export default function BoardPage(props: Props) {
                           ...badges,
                           hasNote,
                           timeWarn,
-                          bookmarked,
                           pastSprint,
                           changes: changeCount > 0,
                           reviewerCount: issues.filter((issue) => !issue.reviewerDisplay?.trim()).length,
                           testerCount: issues.filter((issue) => !issue.qaDisplay?.trim()).length,
-                          timeCount: activeIssues.filter((issue) => issueTimeWarn(issue) != null).length,
+                          timeCount: activeIssues.filter((issue) => issueDeadlineTone(issue) != null).length,
                           priorityCount: issues.filter((issue) => isAboveNormalPriority(issue)).length,
                           highPriority: issues.some((issue) => isAboveNormalPriority(issue)),
                           sprintCount: activeIssues.filter(
@@ -5041,59 +5360,61 @@ export default function BoardPage(props: Props) {
           </div>
           </div>
           )}
-          {issuesOpen && paintStage !== 'rails' && paintStage !== 'table' && tableMode !== 'hidden' && (
-            <div
-              className="relative z-20 flex h-2.5 shrink-0 cursor-row-resize flex-col justify-between bg-white py-px"
-              title="Тяните, чтобы изменить высоту списка"
-              onMouseDown={startSplitResize}
-            >
-              <div className="h-px bg-slate-300" />
-              <div className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-center">
-                <div className="h-px w-10 bg-slate-400" />
+          {widgetsOpen && paintStage !== 'rails' && matrix && (
+            <BoardWidgets
+              issues={uniqueMatrixIssues(matrix).filter((issue) => {
+                if (finalKeys?.has(issue.statusKey)) return false;
+                if (castPersonId == null) return true;
+                const person = props.participants.find((item) => item.id === castPersonId);
+                if (!person) return true;
+                const names = [person.displayName, person.login].map((item) => item.trim().toLowerCase());
+                const hit = (value: string | null | undefined) => names.includes((value || '').trim().toLowerCase());
+                return hit(issue.authorDisplay) || hit(issue.assigneeDisplay) || hit(issue.reviewerDisplay) || hit(issue.qaDisplay);
+              })}
+              fill={!tableShown}
+              colorOf={(issue) => columns.find((column) => column.statusKey === issue.statusKey)?.color || '#94a3b8'}
+              onPick={(issue) => pickIssueFromWidget(issue)}
+            />
+          )}
+          {listInCenter && paintStage !== 'rails' && paintStage !== 'table' && (
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={(node) => attachFadeHost('list', node)}
+                className="bro-fade-host bro-boot-in flex min-h-0 flex-1 flex-col"
+              >
+                {tasksDock}
               </div>
-              <div className="h-px bg-slate-300" />
             </div>
           )}
-          {issuesOpen && paintStage !== 'rails' && paintStage !== 'table' && (
-                <div
-                  className="relative flex min-h-0 flex-col"
-                  style={
-                    tableMode === 'hidden'
-                      ? { flex: '1 1 auto' }
-                      : { flex: `${Math.max(0.08, 1 - tableFraction)} 1 0%` }
-                  }
-                >
-                  <div
-                    ref={(node) => attachFadeHost('list', node)}
-                    className="bro-fade-host bro-boot-in flex min-h-0 flex-1 flex-col"
-                  >
-                    {tasksDock}
-                  </div>
-                </div>
-            )}
         </div>
 
         <DraftsSide
-          open={draftsOpen || summaryOpen}
+          open={draftsOpen || listOnRight}
           hidePanel={false}
-          summary={summaryOpen}
+          summary={false}
+          list={listOnRight}
           width={panelWidth}
           flexWidth={panelFlex}
           onOpenChange={(open) => {
             setRightTool(open ? 'drafts' : 'off');
+            if (open) setIssuesOpen(false);
           }}
-          onToggleSummary={() => {
-            setRightTool(summaryOpen ? 'off' : 'summary');
+          onToggleIssues={() => {
+            setRightTool('off');
+            setIssuesOpen((open) => !open);
           }}
+          issuesOpen={issuesOpen}
           onResizeStart={startPanelResize}
           onError={props.onError}
           onSnapshotContentChange={props.onSnapshotContentChange}
           summaryPanel={summaryPanel}
+          listPanel={tasksDock}
           consoleOpen={consoleOpen}
           onToggleConsole={() => setConsoleOpen((open) => !open)}
         />
       </div>
       <ConsoleDock open={consoleOpen} height={consoleHeight} onHeight={setConsoleHeight} />
+      {summaryMode && summaryPanel ? <div className="hidden">{summaryPanel}</div> : null}
       </div>
     </>
   );
@@ -5253,9 +5574,7 @@ function TasksDock(props: {
   people?: Developer[];
   boards?: SavedBoard[];
   noteCount: number;
-  bookmarkCount: number;
   noteFilter: boolean;
-  bookmarkFilter: boolean;
   missingPointsFilter: boolean;
   missingReviewerFilter: boolean;
   missingQaFilter: boolean;
@@ -5264,7 +5583,6 @@ function TasksDock(props: {
   otherSprintFilter: boolean;
   changesFilter: boolean;
   listNoteFilter: boolean;
-  listBookmarkFilter: boolean;
   listMissingPointsFilter: boolean;
   listMissingReviewerFilter: boolean;
   listMissingQaFilter: boolean;
@@ -5276,7 +5594,6 @@ function TasksDock(props: {
   changeCount: number;
   onDismissChange: (issueKey: string) => void;
   notePinned: boolean;
-  bookmarkPinned: boolean;
   pointsPinned: boolean;
   reviewerPinned: boolean;
   qaPinned: boolean;
@@ -5291,7 +5608,6 @@ function TasksDock(props: {
   highPriorityCount: number;
   otherSprintCount: number;
   onToggleNoteFilter: () => void;
-  onToggleBookmarkFilter: () => void;
   onToggleMissingPoints: () => void;
   onToggleMissingReviewer: () => void;
   onToggleMissingQa: () => void;
@@ -5301,7 +5617,6 @@ function TasksDock(props: {
   onToggleChangesFilter: () => void;
   onPinChangesFilter: () => void;
   onPinNoteFilter: () => void;
-  onPinBookmarkFilter: () => void;
   onPinMissingPoints: () => void;
   onPinMissingReviewer: () => void;
   onPinMissingQa: () => void;
@@ -5315,6 +5630,16 @@ function TasksDock(props: {
   onToggleExpand: (issueKey: string) => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
+  listLines: 'one' | 'two';
+  pickedIssueKey: string | null;
+  summaryKeys?: ReadonlySet<string>;
+  boardLocalId?: number | null;
+  hoursPersonId?: number | null;
+  hoursPersonRole?: Developer['role'] | null;
+  summaryRows?: import('@shared/summary').SummaryRow[];
+  onLoadHours?: (issueKey: string) => Promise<import('@shared/summary').SummaryColumnTime[]>;
+  onOneLine: () => void;
+  onTwoLines: () => void;
   listSort: ListSort;
   onListSort: (next: ListSort) => void;
   filterEpoch: number;
@@ -5362,23 +5687,6 @@ function TasksDock(props: {
     props.onSnapshotContentChange();
   }
 
-  async function onBookmarkToggle(issueKey: string) {
-    if (props.readOnly) return;
-    const active = await window.api.toggleIssueBookmark(issueKey);
-    const issueBookmarks = { ...(props.sourceMatrix.issueBookmarks || {}) };
-    const issueBookmarkCreatedAt = { ...(props.sourceMatrix.issueBookmarkCreatedAt || {}) };
-    if (active) {
-      issueBookmarks[issueKey] = true;
-      issueBookmarkCreatedAt[issueKey] =
-        issueBookmarkCreatedAt[issueKey] || new Date().toISOString();
-    } else {
-      delete issueBookmarks[issueKey];
-      delete issueBookmarkCreatedAt[issueKey];
-    }
-    props.onMatrixChange({ ...props.sourceMatrix, issueBookmarks, issueBookmarkCreatedAt });
-    props.onSnapshotContentChange();
-  }
-
   const filterButtonClass = (active: boolean, pinned = false) =>
     `inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] font-semibold tabular-nums ${
       pinned
@@ -5414,17 +5722,6 @@ function TasksDock(props: {
               {props.noteCount}
             </FilterIconButton>
             <FilterIconButton
-              title={filterTip(props.bookmarkFilter, 'С закладкой')}
-              active={props.bookmarkFilter}
-              pinned={props.bookmarkPinned}
-              className={filterButtonClass(props.bookmarkFilter, props.bookmarkPinned)}
-              onClick={props.onToggleBookmarkFilter}
-              onPin={props.onPinBookmarkFilter}
-            >
-              <BookmarkIcon className={filterIconClass(props.bookmarkPinned)} filled={props.bookmarkFilter} />
-              {props.bookmarkCount}
-            </FilterIconButton>
-            <FilterIconButton
               title={filterTip(props.missingPointsFilter, 'Без Story Points')}
               active={props.missingPointsFilter}
               pinned={props.pointsPinned}
@@ -5458,7 +5755,7 @@ function TasksDock(props: {
               {props.missingQaCount}
             </FilterIconButton>
             <FilterIconButton
-              title={filterTip(props.timeWarnFilter, 'Просроченные и без движения')}
+              title={filterTip(props.timeWarnFilter, 'С дедлайном')}
               active={props.timeWarnFilter}
               pinned={props.timePinned}
               className={filterButtonClass(props.timeWarnFilter, props.timePinned)}
@@ -5528,19 +5825,23 @@ function TasksDock(props: {
               <span className="mx-1 h-4 w-px shrink-0 bg-slate-200" aria-hidden />
               <button
                 type="button"
-                title="Развернуть все"
-                disabled={allExpanded}
-                className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
-                onClick={props.onExpandAll}
+                title="Две строки"
+                aria-pressed={props.listLines === 'two'}
+                className={`inline-flex h-6 w-6 items-center justify-center rounded ${
+                  props.listLines === 'two' ? 'bg-slate-200 text-slate-800' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+                onClick={props.onTwoLines}
               >
                 <Maximize2Icon />
               </button>
               <button
                 type="button"
-                title="Свернуть все"
-                disabled={allCollapsed}
-                className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent"
-                onClick={props.onCollapseAll}
+                title="Одна строка"
+                aria-pressed={props.listLines === 'one'}
+                className={`inline-flex h-6 w-6 items-center justify-center rounded ${
+                  props.listLines === 'one' ? 'bg-slate-200 text-slate-800' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+                onClick={props.onOneLine}
               >
                 <Minimize2Icon />
               </button>
@@ -5587,8 +5888,6 @@ function TasksDock(props: {
               boards={props.boards}
               issueNotes={props.sourceMatrix.issueNotes}
               issueNoteUpdatedAt={props.sourceMatrix.issueNoteUpdatedAt || {}}
-              issueBookmarks={props.sourceMatrix.issueBookmarks || {}}
-              issueBookmarkCreatedAt={props.sourceMatrix.issueBookmarkCreatedAt || {}}
               currentSprintId={props.currentSprintId}
               referenceSprintId={props.referenceSprintId}
               otherSprintTone={props.otherSprintTone}
@@ -5598,7 +5897,6 @@ function TasksDock(props: {
               onClose={props.onClose}
               onIssueHover={props.onIssueHover}
               onNoteChange={onNoteChange}
-              onBookmarkToggle={onBookmarkToggle}
               onIssueRefreshed={(next) => {
                 if (props.readOnly) return;
                 props.onMatrixChange(next);
@@ -5614,7 +5912,6 @@ function TasksDock(props: {
               onEnableShowDone={props.onEnableShowDone}
               onResetFilters={props.onResetFilters}
               onlyWithNote={props.listNoteFilter}
-              onlyWithBookmark={props.listBookmarkFilter}
               onlyMissingPoints={props.listMissingPointsFilter}
               onlyMissingReviewer={props.listMissingReviewerFilter}
               onlyMissingQa={props.listMissingQaFilter}
@@ -5626,6 +5923,14 @@ function TasksDock(props: {
               onDismissChange={props.onDismissChange}
               expandedKeys={props.expandedKeys}
               onToggleExpand={props.onToggleExpand}
+              lineMode={props.listLines === 'one'}
+              pickedIssueKey={props.pickedIssueKey}
+              summaryKeys={props.summaryKeys}
+              boardLocalId={props.boardLocalId}
+              hoursPersonId={props.hoursPersonId}
+              hoursPersonRole={props.hoursPersonRole}
+              summaryRows={props.summaryRows}
+              onLoadHours={props.onLoadHours}
             />
           )}
       </div>
@@ -5714,19 +6019,23 @@ function RailButton(props: {
 function DraftsSide(props: {
   open: boolean;
   summary?: boolean;
+  list?: boolean;
   hidePanel?: boolean;
   width: number;
   flexWidth?: number;
+  issuesOpen?: boolean;
   onOpenChange: (open: boolean) => void;
+  onToggleIssues?: () => void;
   onToggleSummary?: () => void;
   summaryPanel?: ReactNode;
+  listPanel?: ReactNode;
   onResizeStart: () => void;
   onError: (msg: string | null) => void;
   onSnapshotContentChange: () => void;
   consoleOpen?: boolean;
   onToggleConsole?: () => void;
 }) {
-  const draftsPressed = props.open && !props.summary;
+  const draftsPressed = props.open && !props.summary && !props.list;
   const panelOpen = props.open && !props.hidePanel;
   return (
     <div className="relative z-30 flex h-full shrink-0 bg-white">
@@ -5748,7 +6057,10 @@ function DraftsSide(props: {
         <div className={props.summary || !props.open ? 'flex h-full min-h-0 flex-col' : 'hidden'}>
           {props.summaryPanel}
         </div>
-        {props.open && !props.summary && (
+        {props.open && props.list && !props.summary && (
+          <div className="flex h-full min-h-0 flex-col">{props.listPanel}</div>
+        )}
+        {props.open && !props.summary && !props.list && (
           <DraftDock
             onOpenChange={props.onOpenChange}
             onError={props.onError}
@@ -5765,19 +6077,19 @@ function DraftsSide(props: {
       >
         <RailButton
           place="left"
-          title="Заметки"
-          pressed={draftsPressed}
-          onClick={() => props.onOpenChange(props.summary ? true : !props.open)}
+          title="Задачи"
+          pressed={Boolean(props.issuesOpen)}
+          onClick={() => props.onToggleIssues?.()}
         >
-          <CompassIcon className="h-4 w-4" />
+          <InboxIcon className="h-4 w-4" />
         </RailButton>
         <RailButton
           place="left"
-          title="Сводка"
-          pressed={Boolean(props.summary)}
-          onClick={() => props.onToggleSummary?.()}
+          title="Заметки"
+          pressed={draftsPressed}
+          onClick={() => props.onOpenChange(!draftsPressed)}
         >
-          <ActivityIcon className="h-4 w-4" />
+          <CompassIcon className="h-4 w-4" />
         </RailButton>
         <RailButton
           place="left"
@@ -6239,6 +6551,79 @@ function sprintAllowed(
   if (include.has(NO_SPRINT) && real.length === 0) return false;
   if (real.length > 0 && !real.includes(issue.sprintId as number)) return false;
   return true;
+}
+
+function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes <= 0) return `${seconds} с`;
+  return `${minutes} мин ${seconds} с`;
+}
+
+function uniqueMatrixIssues(matrix: BoardMatrix): TrackerIssue[] {
+  const seen = new Set<string>();
+  const issues: TrackerIssue[] = [];
+  for (const row of matrix.developers) {
+    for (const list of Object.values(row.issuesByColumn)) {
+      for (const issue of list) {
+        if (seen.has(issue.key)) continue;
+        seen.add(issue.key);
+        issues.push(issue);
+      }
+    }
+  }
+  return issues;
+}
+
+function PersonViewPick(props: {
+  people: Developer[];
+  personId: number | null;
+  onPersonId: (id: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = props.people.find((person) => person.id === props.personId) || null;
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="inline-flex h-7 max-w-[12rem] items-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] text-slate-700 hover:bg-slate-50"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <UsersIcon className="h-3.5 w-3.5" />
+        <span className="truncate">{selected ? selected.displayName || selected.login : 'Все'}</span>
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-[9999] mt-1 max-h-72 w-56 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
+          <button
+            type="button"
+            className="block w-full px-3 py-1 text-left text-xs hover:bg-slate-50"
+            onClick={() => {
+              props.onPersonId(null);
+              setOpen(false);
+            }}
+          >
+            Все
+          </button>
+          {props.people.map((person) => (
+            <button
+              key={person.id}
+              type="button"
+              className={`block w-full truncate px-3 py-1 text-left text-xs hover:bg-slate-50 ${
+                person.id === props.personId ? 'bg-slate-100 font-medium' : ''
+              }`}
+              onClick={() => {
+                props.onPersonId(person.id);
+                setOpen(false);
+              }}
+            >
+              {person.displayName || person.login}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function applyCast(matrix: BoardMatrix, person: Developer | null): BoardMatrix {
