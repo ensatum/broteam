@@ -9,7 +9,7 @@ import {
   type DeadlineTone,
 } from '@shared/columnMeta';
 import { isAboveNormalPriority, priorityOrderOf } from '@shared/priority';
-import { CrosshairIcon, EyeOffIcon, GearIcon, MoveIcon } from './Icons';
+import { ArrowLeftIcon, ArrowRightIcon, CrosshairIcon, EyeOffIcon, GearIcon } from './Icons';
 import { InstantTip } from './InstantTip';
 import { epicOptions } from './EpicFilter';
 import { darkenHex, hexTint } from '@shared/types';
@@ -251,6 +251,7 @@ export function BoardWidgets(props: {
 }) {
   const [editing, setEditing] = useState(false);
   const [settingsKind, setSettingsKind] = useState<WidgetKind | null>(null);
+  const [epicQuery, setEpicQuery] = useState('');
   const [draft, setDraft] = useState<WidgetPrefs>(() => defaultPrefs('scope'));
   const [order, setOrder] = useState<WidgetKind[]>(loadOrder);
   const [scopeHidden, setScopeHidden] = useState(loadHidden);
@@ -266,6 +267,13 @@ export function BoardWidgets(props: {
     return [...byKey.values()].sort((a, b) => b.order - a.order || a.label.localeCompare(b.label, 'ru'));
   }, [props.issues]);
   const visible = order.filter((kind) => kind !== 'scope' || editing || !scopeHidden);
+  const shown = settingsKind ? visible.filter((kind) => kind === settingsKind) : visible;
+  const epicNeedle = epicQuery.trim().toLowerCase();
+  const shownEpics = epics.filter((epic) => {
+    if (draft.epics.includes(epic.key)) return true;
+    if (!epicNeedle) return true;
+    return epic.key.toLowerCase().includes(epicNeedle) || epic.display.toLowerCase().includes(epicNeedle);
+  });
 
   function move(kind: WidgetKind, dir: -1 | 1) {
     setOrder((prev) => {
@@ -289,6 +297,7 @@ export function BoardWidgets(props: {
   }
 
   function openSettings(kind: WidgetKind) {
+    setEpicQuery('');
     if (settingsKind === kind) {
       setSettingsKind(null);
       return;
@@ -304,6 +313,7 @@ export function BoardWidgets(props: {
     setPrefs(next);
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
     setSettingsKind(null);
+    setEpicQuery('');
   }
 
   return (
@@ -324,10 +334,10 @@ export function BoardWidgets(props: {
       </div>
       <div
         className={`min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5 ${
-          props.fill ? 'grid grid-cols-6 grid-rows-2' : 'flex'
+          props.fill && !settingsKind ? 'grid grid-cols-6 grid-rows-2' : 'flex'
         }`}
       >
-        {visible.map((kind, index) => {
+        {shown.map((kind, index) => {
           const rows = collectWidgetIssues(props.issues, kind, props.columnOf, prefs[kind]);
           const hidden = kind === 'scope' && scopeHidden;
           const settingsOpen = settingsKind === kind;
@@ -338,7 +348,7 @@ export function BoardWidgets(props: {
             <section
               key={kind}
               className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${
-                props.fill ? fillSlot(visible.length, index) : 'flex-1'
+                props.fill && !settingsKind ? fillSlot(visible.length, index) : 'flex-1'
               } ${hidden ? 'border-dashed opacity-60' : ''}`}
               style={{ borderColor: color }}
             >
@@ -356,7 +366,7 @@ export function BoardWidgets(props: {
                       className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
                       onClick={() => move(kind, -1)}
                     >
-                      <MoveIcon className="h-3 w-3 -rotate-90" />
+                      <ArrowLeftIcon className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
@@ -364,7 +374,7 @@ export function BoardWidgets(props: {
                       className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
                       onClick={() => move(kind, 1)}
                     >
-                      <MoveIcon className="h-3 w-3 rotate-90" />
+                      <ArrowRightIcon className="h-3 w-3" />
                     </button>
                     {kind === 'scope' && (
                       <button
@@ -403,15 +413,23 @@ export function BoardWidgets(props: {
                   </label>
                   <div>
                     <div className="font-medium text-slate-500">Эпик</div>
-                    <div className="mt-0.5 flex max-h-16 flex-col gap-0.5 overflow-y-auto">
-                      {epics.map((epic) => (
-                        <label key={epic.key} className="flex items-center gap-1">
+                    <input
+                      type="search"
+                      className="mt-0.5 h-6 w-full max-w-md rounded border border-slate-200 px-1.5"
+                      placeholder="номер или название"
+                      value={epicQuery}
+                      onChange={(event) => setEpicQuery(event.target.value)}
+                    />
+                    <div className="mt-0.5 flex max-h-36 flex-col gap-0.5 overflow-y-auto">
+                      {shownEpics.map((epic) => (
+                        <label key={epic.key} className="flex min-w-0 items-center gap-1">
                           <input
                             type="checkbox"
                             checked={draft.epics.includes(epic.key)}
                             onChange={() => setDraft((prev) => ({ ...prev, epics: toggleValue(prev.epics, epic.key) }))}
                           />
-                          <span className="truncate">{epic.display || epic.key}</span>
+                          <span className="shrink-0 font-medium">{epic.key}</span>
+                          {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
                         </label>
                       ))}
                     </div>
