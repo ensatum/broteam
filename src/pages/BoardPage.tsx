@@ -2064,6 +2064,12 @@ export default function BoardPage(props: Props) {
         setRightTool('off');
         setPickedIssueKey(issue.key);
         setHighlightIssueKey(issue.key);
+        setExpandedKeys((prev) => {
+          if (prev.has(issue.key)) return prev;
+          const next = new Set(prev);
+          next.add(issue.key);
+          return next;
+        });
         if (summaryMode) {
           setSummaryList(true);
           setSummaryPlans(false);

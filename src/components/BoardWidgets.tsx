@@ -22,7 +22,7 @@ import {
   GearIcon,
   XIcon,
 } from './Icons';
-import { InstantTip } from './InstantTip';
+import { EllipsisTitle, InstantTip } from './InstantTip';
 import { epicOptions, type EpicRef } from './EpicFilter';
 import ColorField from './ColorField';
 import { darkenHex, hexTint } from '@shared/types';
@@ -136,8 +136,10 @@ const MISSING_MARKS: Array<{
   { letter: 'T', tip: 'Нет тестировщика', missing: (issue) => !issue.qaDisplay?.trim() },
 ];
 
-export const WIDGET_PANEL_MIN_PX = 262;
-export const WIDGET_PANEL_DEFAULT_PX = 320;
+export const WIDGET_PANEL_MIN_PX = 316;
+export const WIDGET_PANEL_DEFAULT_PX = 328;
+const LIMIT_STEPS = [5, 10, 20, 50] as const;
+const LIMIT_SLIDER = LIMIT_STEPS.map((step) => ({ key: String(step), label: String(step), color: '#0369a1' }));
 export const WIDGET_SPLIT_PX = 6;
 
 export function loadWidgetHeight(): number {
@@ -321,6 +323,11 @@ function isSortKey(value: unknown): value is SortKey {
   return SORTS.some((sort) => sort.key === value);
 }
 
+function snapLimit(value: number): number {
+  const rounded = Math.round(value);
+  return LIMIT_STEPS.reduce((best, step) => (Math.abs(step - rounded) < Math.abs(best - rounded) ? step : best), 10);
+}
+
 function parseSorts(raw: unknown): SortSpec[] {
   if (!Array.isArray(raw)) return defaultSorts();
   const next: SortSpec[] = [];
@@ -350,7 +357,7 @@ function parsePrefs(kind: WidgetKind, raw: Partial<WidgetPrefs> | undefined): Wi
       ? raw.statusTypes.filter((value) => typeof value === 'string')
       : [...OPEN_STATUSES],
     sorts: parseSorts(raw.sorts),
-    limit: typeof raw.limit === 'number' && raw.limit >= 1 ? Math.min(50, Math.round(raw.limit)) : 10,
+    limit: typeof raw.limit === 'number' && raw.limit >= 1 ? snapLimit(raw.limit) : 10,
     color: typeof raw.color === 'string' && COLOR_RE.test(raw.color) ? raw.color : DEFAULT_COLORS[kind],
     title: title.length >= TITLE_MIN ? title : fallback.title,
   };
@@ -605,60 +612,52 @@ function StepSlider<T extends string>(props: {
   const fill = selected?.color || '#64748b';
   const start = props.steps[0]?.color || fill;
   return (
-    <div className="flex items-start gap-2">
-      <span className="mt-4 w-16 shrink-0 text-[11px] font-medium text-slate-500">{props.label}</span>
-      <div className="min-w-0 flex-1">
-        <div className="relative mb-0.5 h-4">
-          <span
-            className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold"
-            style={{ left: `${((index + 0.5) / count) * 100}%`, color: fill }}
-          >
-            {selected?.label}
-          </span>
-        </div>
+    <div>
+      <div className="mb-0.5 flex items-baseline gap-1 text-[11px] leading-none">
+        <span className="text-slate-500">{props.label}:</span>
+        <span className="font-semibold" style={{ color: fill }}>
+          {selected?.label}
+        </span>
+      </div>
+      <div
+        ref={trackRef}
+        className="relative cursor-pointer select-none py-1"
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          pick(event.clientX);
+        }}
+        onPointerMove={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          pick(event.clientX);
+        }}
+      >
         <div
-          ref={trackRef}
-          className="relative cursor-pointer select-none py-1"
-          onPointerDown={(event) => {
-            event.currentTarget.setPointerCapture(event.pointerId);
-            pick(event.clientX);
-          }}
-          onPointerMove={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            pick(event.clientX);
-          }}
+          className="pointer-events-none absolute top-[9px] h-1 rounded bg-slate-200"
+          style={{ left: `${50 / count}%`, right: `${50 / count}%` }}
         >
           <div
-            className="pointer-events-none absolute top-[9px] h-1 rounded bg-slate-200"
-            style={{ left: `${50 / count}%`, right: `${50 / count}%` }}
-          >
-            <div
-              className="h-full rounded"
-              style={{
-                width: `${count <= 1 ? 0 : (index / (count - 1)) * 100}%`,
-                background: `linear-gradient(to right, ${start}, ${fill})`,
-              }}
-            />
-          </div>
-          <div className="relative grid" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
-            {props.steps.map((step, item) => (
-              <div key={step.key} className="flex h-3 items-center justify-center">
-                {item === index ? (
-                  <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: fill }} />
-                ) : (
-                  <span className="h-2.5 w-px bg-slate-300" />
-                )}
-              </div>
-            ))}
-          </div>
+            className="h-full rounded"
+            style={{
+              width: `${count <= 1 ? 0 : (index / (count - 1)) * 100}%`,
+              background: `linear-gradient(to right, ${start}, ${fill})`,
+            }}
+          />
         </div>
-        <div className="grid text-[10px] leading-none text-slate-400" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+        <div className="relative grid" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
           {props.steps.map((step, item) => (
-            <span key={step.key} className="text-center">
-              {item === 0 || item === count - 1 ? step.label : ''}
-            </span>
+            <div key={step.key} className="flex h-3 items-center justify-center">
+              {item === index ? (
+                <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: fill }} />
+              ) : (
+                <span className="h-2.5 w-px bg-slate-300" />
+              )}
+            </div>
           ))}
         </div>
+      </div>
+      <div className="mt-0.5 flex justify-between text-[10px] leading-none text-slate-400">
+        <span>{props.steps[0]?.label}</span>
+        <span>{props.steps[count - 1]?.label}</span>
       </div>
     </div>
   );
@@ -753,11 +752,15 @@ export function BoardWidgets(props: {
   const [epicOpen, setEpicOpen] = useState(false);
   const [epicShown, setEpicShown] = useState(EPIC_PAGE);
   const [sortOpen, setSortOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [hoverIssue, setHoverIssue] = useState<string | null>(null);
+  const [linkHover, setLinkHover] = useState(false);
   const [titleError, setTitleError] = useState('');
   const [draft, setDraft] = useState<WidgetPrefs>(() => defaultPrefs('custom'));
   const [boardEpics, setBoardEpics] = useState(() => epicsCurrentBoardFirst(props.issues, epicKeysOf(props.issues)));
   const epicInputRef = useRef<HTMLInputElement>(null);
   const sortInputRef = useRef<HTMLButtonElement>(null);
+  const statusInputRef = useRef<HTMLButtonElement>(null);
   const [sortDrag, setSortDrag] = useState<SortKey | null>(null);
   const [sortOver, setSortOver] = useState<SortKey | null>(null);
   const items = store.items;
@@ -799,6 +802,7 @@ export function BoardWidgets(props: {
     setEpicQuery('');
     setEpicOpen(false);
     setSortOpen(false);
+    setStatusOpen(false);
     setTitleError('');
     setEpicShown(EPIC_PAGE);
     if (settingsId === item.id) {
@@ -849,7 +853,7 @@ export function BoardWidgets(props: {
     const prefs: WidgetPrefs = {
       ...draft,
       title: title.slice(0, TITLE_MAX),
-      limit: Math.max(1, Math.min(50, Math.round(draft.limit) || 10)),
+      limit: snapLimit(draft.limit || 10),
       sorts: draft.sorts.length ? draft.sorts : defaultSorts(),
       statusTypes: draft.statusTypes.length ? draft.statusTypes : [...OPEN_STATUSES],
     };
@@ -940,7 +944,7 @@ export function BoardWidgets(props: {
       return (
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[11px] text-slate-700">
           <div className="grid grid-cols-2 items-start gap-x-5">
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0 space-y-4">
               <div>
                 <div className="flex items-center gap-1.5">
                   <ColorField
@@ -961,14 +965,6 @@ export function BoardWidgets(props: {
                       setDraft((prev) => ({ ...prev, title: event.target.value }));
                     }}
                   />
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    className="h-6 w-12 shrink-0 rounded border border-slate-200 px-1"
-                    value={draft.limit}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, limit: Number(event.target.value) }))}
-                  />
                 </div>
                 {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
               </div>
@@ -984,25 +980,15 @@ export function BoardWidgets(props: {
                 value={draft.deadlineStep}
                 onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
               />
-              <div>
-                <div className="mb-1 text-[11px] font-medium text-slate-500">Тип статуса</div>
-                <div className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  {STATUS_TYPES.map((entry) => (
-                    <label key={entry.key} className="inline-flex items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={draft.statusTypes.includes(entry.key)}
-                        onChange={() => setDraft((prev) => ({ ...prev, statusTypes: toggleValue(prev.statusTypes, entry.key) }))}
-                      />
-                      {entry.label}
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <StepSlider
+                label="Задач"
+                steps={LIMIT_SLIDER}
+                value={String(snapLimit(draft.limit))}
+                onChange={(limit) => setDraft((prev) => ({ ...prev, limit: Number(limit) }))}
+              />
             </div>
             <div className="min-w-0 space-y-3 border-l border-slate-200 pl-5">
               <div>
-                <div className="mb-1 text-[11px] font-medium text-slate-500">Эпик</div>
                 <input
                   ref={epicInputRef}
                   type="text"
@@ -1079,7 +1065,56 @@ export function BoardWidgets(props: {
                 </div>
               </div>
               <div>
-                <div className="mb-1 text-[11px] font-medium text-slate-500">Сортировка</div>
+                <button
+                  ref={statusInputRef}
+                  type="button"
+                  className="flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
+                  style={{ maxWidth: '30ch' }}
+                  onClick={() => setStatusOpen((open) => !open)}
+                >
+                  Тип статуса
+                </button>
+                <DropMenu open={statusOpen} anchor={statusInputRef.current} onClose={() => setStatusOpen(false)}>
+                  {STATUS_TYPES.filter((entry) => !draft.statusTypes.includes(entry.key)).map((entry) => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      className="flex w-full px-2 py-1 text-left text-xs hover:bg-slate-50"
+                      onClick={() => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          statusTypes: prev.statusTypes.includes(entry.key) ? prev.statusTypes : [...prev.statusTypes, entry.key],
+                        }));
+                      }}
+                    >
+                      {entry.label}
+                    </button>
+                  ))}
+                  {STATUS_TYPES.every((entry) => draft.statusTypes.includes(entry.key)) && (
+                    <div className="px-2 py-1 text-xs text-slate-400">Все типы уже выбраны</div>
+                  )}
+                </DropMenu>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {draft.statusTypes.map((key) => (
+                    <span
+                      key={key}
+                      className="inline-flex h-5 items-center gap-0.5 rounded border border-slate-300 bg-white pl-1.5 pr-0.5 text-[10px] text-slate-700"
+                    >
+                      {STATUS_TYPES.find((entry) => entry.key === key)?.label || key}
+                      <button
+                        type="button"
+                        className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
+                        onClick={() =>
+                          setDraft((prev) => ({ ...prev, statusTypes: prev.statusTypes.filter((item) => item !== key) }))
+                        }
+                      >
+                        <XIcon className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div>
                 <button
                   ref={sortInputRef}
                   type="button"
@@ -1173,13 +1208,15 @@ export function BoardWidgets(props: {
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="mt-3 h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
-            onClick={applySettings}
-          >
-            Применить
-          </button>
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
+              onClick={applySettings}
+            >
+              Применить
+            </button>
+          </div>
         </div>
       );
     }
@@ -1188,8 +1225,22 @@ export function BoardWidgets(props: {
     }
     return (
       <ul className="min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
-        {rows.slice(0, item.prefs.limit).map((issue) => (
-          <li key={issue.key} className="flex flex-col py-0.5 text-[12px]">
+        {rows.slice(0, item.prefs.limit).map((issue) => {
+          const color = item.prefs.color;
+          const hovered = hoverIssue === issue.key;
+          const crosshair = hovered ? (linkHover ? hexTint(color, 0.42) : color) : '#94a3b8';
+          return (
+          <li
+            key={issue.key}
+            className="flex cursor-pointer flex-col rounded px-0.5 py-0.5 text-[12px]"
+            style={hovered ? { background: hexTint(color, 0.08) } : undefined}
+            onMouseEnter={() => setHoverIssue(issue.key)}
+            onMouseLeave={() => {
+              setHoverIssue((current) => (current === issue.key ? null : current));
+              setLinkHover(false);
+            }}
+            onClick={() => props.onPick(issue)}
+          >
             <div className="flex h-5 items-center gap-1">
               <InstantTip text={issue.statusTitle || issue.statusDisplay || issue.statusKey} className="inline-flex h-3 w-1 shrink-0">
                 <span className="h-full w-full rounded-sm" style={{ background: issue.statusColor || '#94a3b8' }} />
@@ -1197,28 +1248,34 @@ export function BoardWidgets(props: {
               <a
                 href={issue.url}
                 className="shrink-0 font-medium text-sky-700 hover:underline"
+                onMouseEnter={() => setLinkHover(true)}
+                onMouseLeave={() => setLinkHover(false)}
                 onClick={(event) => {
                   event.preventDefault();
+                  event.stopPropagation();
                   void window.api.openExternal(issue.url);
                 }}
               >
                 {issue.key}
               </a>
-              <InstantTip text={issue.summary} className="min-w-0 flex-1 cursor-default">
-                <span className="block cursor-default truncate text-slate-700">{issue.summary}</span>
-              </InstantTip>
+              <EllipsisTitle text={issue.summary} className="block min-w-0 flex-1 cursor-pointer truncate text-slate-700" />
               <button
                 type="button"
                 title="Выбрать задачу"
-                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                onClick={() => props.onPick(issue)}
+                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded"
+                style={{ color: crosshair }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onPick(issue);
+                }}
               >
                 <CrosshairIcon className="h-3 w-3" />
               </button>
             </div>
             <WidgetMeta issue={issue} kind={item.kind} />
           </li>
-        ))}
+          );
+        })}
       </ul>
     );
   }
