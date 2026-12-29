@@ -136,8 +136,8 @@ const MISSING_MARKS: Array<{
   { letter: 'T', tip: 'Нет тестировщика', missing: (issue) => !issue.qaDisplay?.trim() },
 ];
 
-export const WIDGET_PANEL_MIN_PX = 316;
-export const WIDGET_PANEL_DEFAULT_PX = 328;
+export const WIDGET_PANEL_MIN_PX = 340;
+export const WIDGET_PANEL_DEFAULT_PX = 348;
 const LIMIT_STEPS = [5, 10, 20, 50] as const;
 const LIMIT_SLIDER = LIMIT_STEPS.map((step) => ({ key: String(step), label: String(step), color: '#0369a1' }));
 export const WIDGET_SPLIT_PX = 6;
@@ -604,16 +604,17 @@ function StepSlider<T extends string>(props: {
   const pick = (clientX: number) => {
     const rect = trackRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return;
-    const next = Math.round(((clientX - rect.left) / rect.width) * count - 0.5);
+    const next = Math.round(((clientX - rect.left) / rect.width) * (count - 1));
     const clamped = Math.max(0, Math.min(count - 1, next));
     props.onChange(props.steps[clamped]?.key ?? props.steps[0].key);
   };
   const selected = props.steps[index] || props.steps[0];
   const fill = selected?.color || '#64748b';
   const start = props.steps[0]?.color || fill;
+  const markShift = (item: number) => (item === 0 ? '0' : item === count - 1 ? '-100%' : '-50%');
   return (
-    <div>
-      <div className="mb-0.5 flex items-baseline gap-1 text-[11px] leading-none">
+    <div className="rounded border border-slate-200 px-2 py-1.5">
+      <div className="mb-1 flex items-baseline gap-1 text-[11px] leading-none">
         <span className="text-slate-500">{props.label}:</span>
         <span className="font-semibold" style={{ color: fill }}>
           {selected?.label}
@@ -631,10 +632,7 @@ function StepSlider<T extends string>(props: {
           pick(event.clientX);
         }}
       >
-        <div
-          className="pointer-events-none absolute top-[9px] h-1 rounded bg-slate-200"
-          style={{ left: `${50 / count}%`, right: `${50 / count}%` }}
-        >
+        <div className="pointer-events-none absolute top-[9px] right-0 left-0 h-1 rounded bg-slate-200">
           <div
             className="h-full rounded"
             style={{
@@ -643,9 +641,13 @@ function StepSlider<T extends string>(props: {
             }}
           />
         </div>
-        <div className="relative grid" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+        <div className="relative h-3">
           {props.steps.map((step, item) => (
-            <div key={step.key} className="flex h-3 items-center justify-center">
+            <div
+              key={step.key}
+              className="absolute top-0 flex h-3 items-center"
+              style={{ left: `${count <= 1 ? 0 : (item / (count - 1)) * 100}%`, transform: `translateX(${markShift(item)})` }}
+            >
               {item === index ? (
                 <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: fill }} />
               ) : (
@@ -987,7 +989,7 @@ export function BoardWidgets(props: {
                 onChange={(limit) => setDraft((prev) => ({ ...prev, limit: Number(limit) }))}
               />
             </div>
-            <div className="min-w-0 space-y-3 border-l border-slate-200 pl-5">
+            <div className="flex min-w-0 flex-col gap-3 border-l border-slate-200 pl-5">
               <div>
                 <input
                   ref={epicInputRef}
@@ -1026,6 +1028,7 @@ export function BoardWidgets(props: {
                           setDraft((prev) => ({ ...prev, epics: prev.epics.includes(epic.key) ? prev.epics : [...prev.epics, epic.key] }));
                           setEpicQuery('');
                           setEpicShown(EPIC_PAGE);
+                          setEpicOpen(false);
                         }}
                       >
                         <span className="shrink-0 font-medium">{epic.key}</span>
@@ -1034,6 +1037,7 @@ export function BoardWidgets(props: {
                     ))
                   )}
                 </DropMenu>
+                {draft.epics.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {draft.epics.map((key) => {
                     const epic = boardEpics.find((item) => item.key === key);
@@ -1063,6 +1067,7 @@ export function BoardWidgets(props: {
                     </button>
                   )}
                 </div>
+                )}
               </div>
               <div>
                 <button
@@ -1085,6 +1090,7 @@ export function BoardWidgets(props: {
                           ...prev,
                           statusTypes: prev.statusTypes.includes(entry.key) ? prev.statusTypes : [...prev.statusTypes, entry.key],
                         }));
+                        setStatusOpen(false);
                       }}
                     >
                       {entry.label}
@@ -1094,6 +1100,7 @@ export function BoardWidgets(props: {
                     <div className="px-2 py-1 text-xs text-slate-400">Все типы уже выбраны</div>
                   )}
                 </DropMenu>
+                {draft.statusTypes.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {draft.statusTypes.map((key) => (
                     <span
@@ -1113,6 +1120,7 @@ export function BoardWidgets(props: {
                     </span>
                   ))}
                 </div>
+                )}
               </div>
               <div>
                 <button
