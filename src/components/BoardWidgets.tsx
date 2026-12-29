@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { BoardMatrix, SavedBoard, TrackerIssue } from '@shared/types';
 import {
@@ -79,18 +79,18 @@ const SORTS: Array<{ key: SortKey; label: string }> = [
   { key: 'epic', label: 'Эпик' },
   { key: 'status', label: 'Тип статуса' },
 ];
-const PRIORITY_STEPS: Array<{ key: PriorityStep; label: string }> = [
-  { key: 'blocker', label: 'Блокер' },
-  { key: 'critical', label: 'Критичный' },
-  { key: 'normal', label: 'Средний' },
-  { key: 'minor', label: 'Низкий' },
-  { key: 'any', label: 'Не важно' },
+const PRIORITY_STEPS: Array<{ key: PriorityStep; label: string; color: string }> = [
+  { key: 'blocker', label: 'Блокер', color: '#dc2626' },
+  { key: 'critical', label: 'Критичный', color: '#ea580c' },
+  { key: 'normal', label: 'Средний', color: '#ca8a04' },
+  { key: 'minor', label: 'Низкий', color: '#2563eb' },
+  { key: 'any', label: 'Не важно', color: '#64748b' },
 ];
-const DEADLINE_STEPS: Array<{ key: DeadlineStep; label: string }> = [
-  { key: 'overdue', label: 'Прошёл' },
-  { key: 'soon', label: 'Ближайшие 5 дн' },
-  { key: 'later', label: 'Больше 5 дн' },
-  { key: 'any', label: 'Не важно' },
+const DEADLINE_STEPS: Array<{ key: DeadlineStep; label: string; color: string }> = [
+  { key: 'overdue', label: 'Прошёл', color: '#dc2626' },
+  { key: 'soon', label: 'Ближайшие 5 дн', color: '#d97706' },
+  { key: 'later', label: 'Больше 5 дн', color: '#2563eb' },
+  { key: 'any', label: 'Не важно', color: '#64748b' },
 ];
 const PRIORITY_RANK: Record<Exclude<PriorityStep, 'any'>, number> = {
   blocker: 0,
@@ -562,6 +562,17 @@ function toggleValue<T extends string>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
 
+function moveSort(sorts: SortSpec[], from: SortKey | null, over: SortKey | null): SortSpec[] {
+  if (!from || !over || from === over) return sorts;
+  const next = sorts.slice();
+  const fromIndex = next.findIndex((item) => item.key === from);
+  const toIndex = next.findIndex((item) => item.key === over);
+  if (fromIndex < 0 || toIndex < 0) return sorts;
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
 function fillSlot(count: number, index: number): string {
   if (count <= 3) return 'col-span-2';
   if (count === 4) return 'col-span-3';
@@ -575,9 +586,8 @@ function epicBadgeText(key: string, display: string): string {
 }
 
 function StepSlider<T extends string>(props: {
-  left: string;
-  right: string;
-  steps: Array<{ key: T; label: string }>;
+  label: string;
+  steps: Array<{ key: T; label: string; color: string }>;
   value: T;
   onChange: (value: T) => void;
 }) {
@@ -591,14 +601,24 @@ function StepSlider<T extends string>(props: {
     const clamped = Math.max(0, Math.min(count - 1, next));
     props.onChange(props.steps[clamped]?.key ?? props.steps[0].key);
   };
-  const selected = props.steps[index]?.label || '';
+  const selected = props.steps[index] || props.steps[0];
+  const fill = selected?.color || '#64748b';
+  const start = props.steps[0]?.color || fill;
   return (
-    <div className="mt-1">
-      <div className="flex items-center gap-1">
-        <span className="w-14 shrink-0 whitespace-nowrap text-[10px] leading-none text-slate-500">{props.left}</span>
+    <div className="flex items-start gap-2">
+      <span className="mt-4 w-16 shrink-0 text-[11px] font-medium text-slate-500">{props.label}</span>
+      <div className="min-w-0 flex-1">
+        <div className="relative mb-0.5 h-4">
+          <span
+            className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold"
+            style={{ left: `${((index + 0.5) / count) * 100}%`, color: fill }}
+          >
+            {selected?.label}
+          </span>
+        </div>
         <div
           ref={trackRef}
-          className="relative min-w-0 flex-1 cursor-pointer select-none py-1"
+          className="relative cursor-pointer select-none py-1"
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);
             pick(event.clientX);
@@ -612,21 +632,34 @@ function StepSlider<T extends string>(props: {
             className="pointer-events-none absolute top-[9px] h-1 rounded bg-slate-200"
             style={{ left: `${50 / count}%`, right: `${50 / count}%` }}
           >
-            <div className="h-full rounded bg-slate-600" style={{ width: `${count <= 1 ? 0 : (index / (count - 1)) * 100}%` }} />
+            <div
+              className="h-full rounded"
+              style={{
+                width: `${count <= 1 ? 0 : (index / (count - 1)) * 100}%`,
+                background: `linear-gradient(to right, ${start}, ${fill})`,
+              }}
+            />
           </div>
           <div className="relative grid" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
             {props.steps.map((step, item) => (
-              <div key={step.key} className="flex justify-center">
-                <span
-                  className={`h-3 w-3 rounded-full ${item === index ? 'border border-white bg-slate-700' : 'bg-slate-300'}`}
-                />
+              <div key={step.key} className="flex h-3 items-center justify-center">
+                {item === index ? (
+                  <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: fill }} />
+                ) : (
+                  <span className="h-2.5 w-px bg-slate-300" />
+                )}
               </div>
             ))}
           </div>
         </div>
-        <span className="w-14 shrink-0 whitespace-nowrap text-right text-[10px] leading-none text-slate-500">{props.right}</span>
+        <div className="grid text-[10px] leading-none text-slate-400" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+          {props.steps.map((step, item) => (
+            <span key={step.key} className="text-center">
+              {item === 0 || item === count - 1 ? step.label : ''}
+            </span>
+          ))}
+        </div>
       </div>
-      <div className="mt-0.5 text-center text-[10px] font-medium text-slate-700">{selected}</div>
     </div>
   );
 }
@@ -636,21 +669,41 @@ function DropMenu(props: {
   anchor: HTMLElement | null;
   onClose: () => void;
   onScrollEnd?: () => void;
+  stamp?: number;
   children: ReactNode;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number; width: number } | null>(null);
-  useEffect(() => {
-    if (!props.open || !props.anchor) return;
-    const box = props.anchor.getBoundingClientRect();
-    const width = Math.max(box.width, 220);
-    let left = box.left;
-    let top = box.bottom + 4;
-    if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
-    if (left < 8) left = 8;
-    if (top + 480 > window.innerHeight - 8) top = Math.max(8, box.top - Math.min(484, window.innerHeight - 16));
-    setPlace({ left, top, width });
-  }, [props.open, props.anchor]);
+  const [place, setPlace] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!props.open || !props.anchor) {
+      setPlace(null);
+      return;
+    }
+    const placeMenu = () => {
+      const box = props.anchor!.getBoundingClientRect();
+      const width = Math.max(box.width, 220);
+      const gap = 4;
+      const spaceBelow = window.innerHeight - box.bottom - 8;
+      const spaceAbove = box.top - 8;
+      const wanted = Math.min(menuRef.current?.scrollHeight || 240, 480);
+      const openUp = spaceBelow < Math.min(wanted, 160) && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(96, (openUp ? spaceAbove : spaceBelow) - gap);
+      const height = Math.min(wanted, maxHeight);
+      let left = box.left;
+      let top = openUp ? box.top - gap - height : box.bottom + gap;
+      if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
+      if (left < 8) left = 8;
+      if (top < 8) top = 8;
+      setPlace({ left, top, width, maxHeight });
+    };
+    placeMenu();
+    window.addEventListener('resize', placeMenu);
+    window.addEventListener('scroll', placeMenu, true);
+    return () => {
+      window.removeEventListener('resize', placeMenu);
+      window.removeEventListener('scroll', placeMenu, true);
+    };
+  }, [props.open, props.anchor, props.stamp]);
   useEffect(() => {
     if (!props.open) return;
     const onDoc = (event: MouseEvent) => {
@@ -661,12 +714,18 @@ function DropMenu(props: {
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [props.open, props.anchor, props.onClose]);
-  if (!props.open || !place) return null;
+  if (!props.open) return null;
   return createPortal(
     <div
       ref={menuRef}
-      className="fixed z-[10040] max-h-[30rem] overflow-y-auto rounded border border-slate-300 bg-white py-1 shadow-lg"
-      style={{ left: place.left, top: place.top, width: place.width }}
+      className="fixed z-[10040] overflow-y-auto rounded border border-slate-300 bg-white py-1 shadow-lg"
+      style={{
+        left: place?.left ?? -9999,
+        top: place?.top ?? 0,
+        width: place?.width ?? 220,
+        maxHeight: place?.maxHeight ?? 240,
+        visibility: place ? 'visible' : 'hidden',
+      }}
       onScroll={(event) => {
         const node = event.currentTarget;
         if (node.scrollHeight - node.scrollTop - node.clientHeight < 16) props.onScrollEnd?.();
@@ -699,7 +758,8 @@ export function BoardWidgets(props: {
   const [boardEpics, setBoardEpics] = useState(() => epicsCurrentBoardFirst(props.issues, epicKeysOf(props.issues)));
   const epicInputRef = useRef<HTMLInputElement>(null);
   const sortInputRef = useRef<HTMLButtonElement>(null);
-  const dragSort = useRef<SortKey | null>(null);
+  const [sortDrag, setSortDrag] = useState<SortKey | null>(null);
+  const [sortOver, setSortOver] = useState<SortKey | null>(null);
   const items = store.items;
   const visible = items.filter((item) => editing || !item.hidden);
   const settingsItem = settingsId ? items.find((item) => item.id === settingsId) || null : null;
@@ -878,223 +938,248 @@ export function BoardWidgets(props: {
     const rows = collectWidgetIssues(props.issues, item.kind, props.columnOf, settingsId === item.id ? draft : item.prefs);
     if (settingsId === item.id) {
       return (
-        <div className="grid min-h-0 flex-1 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto px-2 py-1 text-[11px] text-slate-700">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1">
-              <ColorField size="xs" value={draft.color} onChange={(hex) => setDraft((prev) => ({ ...prev, color: hex }))} />
-              <input
-                type="text"
-                className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
-                style={{ maxWidth: '30ch' }}
-                maxLength={TITLE_MAX}
-                placeholder="Заголовок"
-                value={draft.title}
-                onChange={(event) => {
-                  setTitleError('');
-                  setDraft((prev) => ({ ...prev, title: event.target.value }));
-                }}
-              />
-              <input
-                type="number"
-                min={1}
-                max={50}
-                className="h-6 w-12 shrink-0 rounded border border-slate-200 px-1"
-                value={draft.limit}
-                onChange={(event) => setDraft((prev) => ({ ...prev, limit: Number(event.target.value) }))}
-              />
-            </div>
-            {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
-            <StepSlider
-              left="Блокер"
-              right="Не важно"
-              steps={PRIORITY_STEPS}
-              value={draft.priorityStep}
-              onChange={(priorityStep) => setDraft((prev) => ({ ...prev, priorityStep }))}
-            />
-            <StepSlider
-              left="Прошёл"
-              right="Не важно"
-              steps={DEADLINE_STEPS}
-              value={draft.deadlineStep}
-              onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
-            />
-            <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
-              {STATUS_TYPES.map((entry) => (
-                <label key={entry.key} className="inline-flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={draft.statusTypes.includes(entry.key)}
-                    onChange={() => setDraft((prev) => ({ ...prev, statusTypes: toggleValue(prev.statusTypes, entry.key) }))}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[11px] text-slate-700">
+          <div className="grid grid-cols-2 items-start gap-x-5">
+            <div className="min-w-0 space-y-3">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <ColorField
+                    size="xs"
+                    placement="below"
+                    value={draft.color}
+                    onChange={(hex) => setDraft((prev) => ({ ...prev, color: hex }))}
                   />
-                  {entry.label}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="min-w-0">
-            <input
-              ref={epicInputRef}
-              type="text"
-              className="h-6 w-full rounded border border-slate-200 px-1.5"
-              style={{ maxWidth: '30ch' }}
-              maxLength={TITLE_MAX}
-              placeholder="Эпик"
-              value={epicQuery}
-              onFocus={() => {
-                setEpicOpen(true);
-                setEpicShown(EPIC_PAGE);
-              }}
-              onChange={(event) => {
-                setEpicQuery(event.target.value);
-                setEpicOpen(true);
-                setEpicShown(EPIC_PAGE);
-              }}
-            />
-            <DropMenu
-              open={epicOpen}
-              anchor={epicInputRef.current}
-              onClose={() => setEpicOpen(false)}
-              onScrollEnd={() => setEpicShown((count) => count + EPIC_PAGE)}
-            >
-              {shownEpics.length === 0 ? (
-                <div className="px-2 py-1 text-xs text-slate-400">Нет эпиков</div>
-              ) : (
-                shownEpics.map((epic) => (
-                  <button
-                    key={epic.key}
-                    type="button"
-                    className="flex w-full min-w-0 items-baseline gap-1 px-2 py-1 text-left text-xs hover:bg-slate-50"
-                    onClick={() => {
-                      setDraft((prev) => ({ ...prev, epics: prev.epics.includes(epic.key) ? prev.epics : [...prev.epics, epic.key] }));
-                      setEpicQuery('');
-                      setEpicShown(EPIC_PAGE);
+                  <input
+                    type="text"
+                    className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
+                    style={{ maxWidth: '30ch' }}
+                    maxLength={TITLE_MAX}
+                    placeholder="Заголовок"
+                    value={draft.title}
+                    onChange={(event) => {
+                      setTitleError('');
+                      setDraft((prev) => ({ ...prev, title: event.target.value }));
                     }}
-                  >
-                    <span className="shrink-0 font-medium">{epic.key}</span>
-                    {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
-                  </button>
-                ))
-              )}
-            </DropMenu>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {draft.epics.map((key) => {
-                const epic = boardEpics.find((item) => item.key === key);
-                const display = epic?.display || '';
-                return (
-                  <InstantTip key={key} text={display ? `${key}: ${display}` : key} className="inline-flex">
-                    <span className="inline-flex h-5 max-w-full items-center gap-0.5 rounded border border-sky-300 bg-sky-50 pl-1.5 pr-0.5 text-[10px] text-sky-900">
-                      <span className="min-w-0 truncate">{epicBadgeText(key, display)}</span>
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    className="h-6 w-12 shrink-0 rounded border border-slate-200 px-1"
+                    value={draft.limit}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, limit: Number(event.target.value) }))}
+                  />
+                </div>
+                {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
+              </div>
+              <StepSlider
+                label="Приоритет"
+                steps={PRIORITY_STEPS}
+                value={draft.priorityStep}
+                onChange={(priorityStep) => setDraft((prev) => ({ ...prev, priorityStep }))}
+              />
+              <StepSlider
+                label="Дедлайн"
+                steps={DEADLINE_STEPS}
+                value={draft.deadlineStep}
+                onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
+              />
+              <div>
+                <div className="mb-1 text-[11px] font-medium text-slate-500">Тип статуса</div>
+                <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                  {STATUS_TYPES.map((entry) => (
+                    <label key={entry.key} className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={draft.statusTypes.includes(entry.key)}
+                        onChange={() => setDraft((prev) => ({ ...prev, statusTypes: toggleValue(prev.statusTypes, entry.key) }))}
+                      />
+                      {entry.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="min-w-0 space-y-3 border-l border-slate-200 pl-5">
+              <div>
+                <div className="mb-1 text-[11px] font-medium text-slate-500">Эпик</div>
+                <input
+                  ref={epicInputRef}
+                  type="text"
+                  className="h-6 w-full rounded border border-slate-200 px-1.5"
+                  style={{ maxWidth: '30ch' }}
+                  maxLength={TITLE_MAX}
+                  placeholder="Эпик"
+                  value={epicQuery}
+                  onFocus={() => {
+                    setEpicOpen(true);
+                    setEpicShown(EPIC_PAGE);
+                  }}
+                  onChange={(event) => {
+                    setEpicQuery(event.target.value);
+                    setEpicOpen(true);
+                    setEpicShown(EPIC_PAGE);
+                  }}
+                />
+                <DropMenu
+                  open={epicOpen}
+                  anchor={epicInputRef.current}
+                  onClose={() => setEpicOpen(false)}
+                  onScrollEnd={() => setEpicShown((count) => count + EPIC_PAGE)}
+                  stamp={shownEpics.length}
+                >
+                  {shownEpics.length === 0 ? (
+                    <div className="px-2 py-1 text-xs text-slate-400">Нет эпиков</div>
+                  ) : (
+                    shownEpics.map((epic) => (
+                      <button
+                        key={epic.key}
+                        type="button"
+                        className="flex w-full min-w-0 items-baseline gap-1 px-2 py-1 text-left text-xs hover:bg-slate-50"
+                        onClick={() => {
+                          setDraft((prev) => ({ ...prev, epics: prev.epics.includes(epic.key) ? prev.epics : [...prev.epics, epic.key] }));
+                          setEpicQuery('');
+                          setEpicShown(EPIC_PAGE);
+                        }}
+                      >
+                        <span className="shrink-0 font-medium">{epic.key}</span>
+                        {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
+                      </button>
+                    ))
+                  )}
+                </DropMenu>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {draft.epics.map((key) => {
+                    const epic = boardEpics.find((item) => item.key === key);
+                    const display = epic?.display || '';
+                    return (
+                      <InstantTip key={key} text={display ? `${key}: ${display}` : key} className="inline-flex">
+                        <span className="inline-flex h-5 max-w-full items-center gap-0.5 rounded border border-sky-300 bg-sky-50 pl-1.5 pr-0.5 text-[10px] text-sky-900">
+                          <span className="min-w-0 truncate">{epicBadgeText(key, display)}</span>
+                          <button
+                            type="button"
+                            className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-sky-100"
+                            onClick={() => setDraft((prev) => ({ ...prev, epics: prev.epics.filter((item) => item !== key) }))}
+                          >
+                            <XIcon className="h-3 w-3" />
+                          </button>
+                        </span>
+                      </InstantTip>
+                    );
+                  })}
+                  {draft.epics.length > 1 && (
+                    <button
+                      type="button"
+                      className="h-5 px-1 text-[10px] text-slate-500 hover:underline"
+                      onClick={() => setDraft((prev) => ({ ...prev, epics: [] }))}
+                    >
+                      Сбросить
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1 text-[11px] font-medium text-slate-500">Сортировка</div>
+                <button
+                  ref={sortInputRef}
+                  type="button"
+                  className="flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
+                  style={{ maxWidth: '30ch' }}
+                  onClick={() => setSortOpen((open) => !open)}
+                >
+                  Сортировка
+                </button>
+                <DropMenu open={sortOpen} anchor={sortInputRef.current} onClose={() => setSortOpen(false)}>
+                  {SORTS.filter((entry) => !draft.sorts.some((sort) => sort.key === entry.key)).map((entry) => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      className="flex w-full px-2 py-1 text-left text-xs hover:bg-slate-50"
+                      onClick={() => {
+                        setDraft((prev) => ({ ...prev, sorts: [...prev.sorts, { key: entry.key, dir: 'asc' }] }));
+                        setSortOpen(false);
+                      }}
+                    >
+                      {entry.label}
+                    </button>
+                  ))}
+                  {SORTS.every((entry) => draft.sorts.some((sort) => sort.key === entry.key)) && (
+                    <div className="px-2 py-1 text-xs text-slate-400">Все поля уже в сортировке</div>
+                  )}
+                </DropMenu>
+                <div
+                  className="mt-1.5 flex flex-wrap gap-1"
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={() => {
+                    if (sortDrag && sortOver) {
+                      setDraft((prev) => ({ ...prev, sorts: moveSort(prev.sorts, sortDrag, sortOver) }));
+                    }
+                    setSortDrag(null);
+                    setSortOver(null);
+                  }}
+                >
+                  {moveSort(draft.sorts, sortDrag, sortOver).map((sort, sortIndex) => (
+                    <span
+                      key={sort.key}
+                      draggable
+                      onDragStart={() => {
+                        setSortDrag(sort.key);
+                        setSortOver(sort.key);
+                      }}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        if (sortOver !== sort.key) setSortOver(sort.key);
+                      }}
+                      onDragEnd={() => {
+                        setSortDrag(null);
+                        setSortOver(null);
+                      }}
+                      className={`inline-flex h-5 cursor-grab items-center gap-0.5 rounded border bg-white pl-1 pr-0.5 text-[10px] text-slate-700 ${
+                        sortDrag === sort.key ? 'border-sky-400 opacity-60' : 'border-slate-300'
+                      }`}
+                    >
+                      <span className="tabular-nums text-slate-400">{sortIndex + 1}</span>
+                      <span>{SORTS.find((entry) => entry.key === sort.key)?.label}</span>
                       <button
                         type="button"
-                        className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-sky-100"
-                        onClick={() => setDraft((prev) => ({ ...prev, epics: prev.epics.filter((item) => item !== key) }))}
+                        title={sort.dir === 'asc' ? 'По возрастанию' : 'По убыванию'}
+                        className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            sorts: prev.sorts.map((item) =>
+                              item.key === sort.key ? { ...item, dir: item.dir === 'asc' ? 'desc' : 'asc' } : item,
+                            ),
+                          }))
+                        }
+                      >
+                        {sort.dir === 'asc' ? <ChevronDownIcon className="h-3 w-3" /> : <ChevronUpIcon className="h-3 w-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            sorts: prev.sorts.length <= 1 ? prev.sorts : prev.sorts.filter((item) => item.key !== sort.key),
+                          }))
+                        }
                       >
                         <XIcon className="h-3 w-3" />
                       </button>
                     </span>
-                  </InstantTip>
-                );
-              })}
-              {draft.epics.length > 1 && (
-                <button
-                  type="button"
-                  className="h-5 px-1 text-[10px] text-slate-500 hover:underline"
-                  onClick={() => setDraft((prev) => ({ ...prev, epics: [] }))}
-                >
-                  Сбросить
-                </button>
-              )}
-            </div>
-            <button
-              ref={sortInputRef}
-              type="button"
-              className="mt-2 flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
-              style={{ maxWidth: '30ch' }}
-              onClick={() => setSortOpen((open) => !open)}
-            >
-              Сортировка
-            </button>
-            <DropMenu open={sortOpen} anchor={sortInputRef.current} onClose={() => setSortOpen(false)}>
-              {SORTS.filter((entry) => !draft.sorts.some((sort) => sort.key === entry.key)).map((entry) => (
-                <button
-                  key={entry.key}
-                  type="button"
-                  className="flex w-full px-2 py-1 text-left text-xs hover:bg-slate-50"
-                  onClick={() => {
-                    setDraft((prev) => ({ ...prev, sorts: [...prev.sorts, { key: entry.key, dir: 'asc' }] }));
-                    setSortOpen(false);
-                  }}
-                >
-                  {entry.label}
-                </button>
-              ))}
-              {SORTS.every((entry) => draft.sorts.some((sort) => sort.key === entry.key)) && (
-                <div className="px-2 py-1 text-xs text-slate-400">Все поля уже в сортировке</div>
-              )}
-            </DropMenu>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {draft.sorts.map((sort, sortIndex) => (
-                <span
-                  key={sort.key}
-                  draggable
-                  onDragStart={() => {
-                    dragSort.current = sort.key;
-                  }}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={() => {
-                    const from = dragSort.current;
-                    dragSort.current = null;
-                    if (!from || from === sort.key) return;
-                    setDraft((prev) => {
-                      const next = prev.sorts.slice();
-                      const fromIndex = next.findIndex((item) => item.key === from);
-                      const toIndex = next.findIndex((item) => item.key === sort.key);
-                      if (fromIndex < 0 || toIndex < 0) return prev;
-                      const [moved] = next.splice(fromIndex, 1);
-                      next.splice(toIndex, 0, moved);
-                      return { ...prev, sorts: next };
-                    });
-                  }}
-                  className="inline-flex h-5 cursor-grab items-center gap-0.5 rounded border border-slate-300 bg-white pl-1 pr-0.5 text-[10px] text-slate-700"
-                >
-                  <span className="tabular-nums text-slate-400">{sortIndex + 1}</span>
-                  <span>{SORTS.find((entry) => entry.key === sort.key)?.label}</span>
-                  <button
-                    type="button"
-                    title={sort.dir === 'asc' ? 'По возрастанию' : 'По убыванию'}
-                    className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
-                    onClick={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        sorts: prev.sorts.map((item) =>
-                          item.key === sort.key ? { ...item, dir: item.dir === 'asc' ? 'desc' : 'asc' } : item,
-                        ),
-                      }))
-                    }
-                  >
-                    {sort.dir === 'asc' ? <ChevronDownIcon className="h-3 w-3" /> : <ChevronUpIcon className="h-3 w-3" />}
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
-                    onClick={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        sorts: prev.sorts.length <= 1 ? prev.sorts : prev.sorts.filter((item) => item.key !== sort.key),
-                      }))
-                    }
-                  >
-                    <XIcon className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
-          <div className="col-span-2">
-            <button type="button" className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800" onClick={applySettings}>
-              Применить
-            </button>
-          </div>
+          <button
+            type="button"
+            className="mt-3 h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
+            onClick={applySettings}
+          >
+            Применить
+          </button>
         </div>
       );
     }

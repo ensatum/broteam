@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 type Props = {
   value: string;
   onChange: (hex: string) => void;
   className?: string;
   size?: 'xs' | 'sm' | 'md';
+  placement?: 'right' | 'below';
 };
 
 function normalizeHex(raw: string): string | null {
@@ -57,7 +59,7 @@ function hslToHex(h: number, s: number, l: number): string {
 }
 
 /** Swatch opens hue / saturation / lightness sliders. Hex is a separate field. No eyedropper. */
-export default function ColorField({ value, onChange, className = '', size = 'md' }: Props) {
+export default function ColorField({ value, onChange, className = '', size = 'md', placement = 'right' }: Props) {
   const hex = normalizeHex(value) || '#64748b';
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
@@ -87,8 +89,9 @@ export default function ColorField({ value, onChange, className = '', size = 'md
     if (rect) {
       const width = 224;
       const height = 196;
-      let left = rect.right + 4;
+      let left = placement === 'below' ? rect.left : rect.right + 4;
       let top = rect.bottom + 4;
+      if (placement === 'below' && top + height > window.innerHeight - 8) top = rect.top - 4 - height;
       if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
       if (left < 8) left = 8;
       if (top + height > window.innerHeight - 8) top = window.innerHeight - 8 - height;
@@ -113,10 +116,11 @@ export default function ColorField({ value, onChange, className = '', size = 'md
         aria-label="Выбрать цвет"
         onClick={openPicker}
       />
-      {open && (
+      {open &&
+        createPortal(
         <div
           ref={popRef}
-          className="fixed z-[80] w-56 space-y-2 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
+          className="fixed z-[10050] w-56 space-y-2 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
           style={{ top: pos.top, left: pos.left }}
         >
           <input
@@ -169,7 +173,8 @@ export default function ColorField({ value, onChange, className = '', size = 'md
               onChange={(e) => setHsl(h, s, Number(e.target.value))}
             />
           </label>
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );
