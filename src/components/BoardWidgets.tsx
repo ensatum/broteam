@@ -764,6 +764,7 @@ export function BoardWidgets(props: {
   const statusInputRef = useRef<HTMLButtonElement>(null);
   const [sortDrag, setSortDrag] = useState<SortKey | null>(null);
   const [sortOver, setSortOver] = useState<SortKey | null>(null);
+  const [widgetPage, setWidgetPage] = useState<Record<string, number>>({});
   const items = store.items;
   const visible = items.filter((item) => editing || !item.hidden);
   const settingsItem = settingsId ? items.find((item) => item.id === settingsId) || null : null;
@@ -807,7 +808,7 @@ export function BoardWidgets(props: {
     setTitleError('');
     setEpicShown(EPIC_PAGE);
     if (settingsId === item.id) {
-      setSettingsId(null);
+      closeSettings();
       return;
     }
     setDraft({
@@ -859,8 +860,16 @@ export function BoardWidgets(props: {
       statusTypes: draft.statusTypes.length ? draft.statusTypes : [...OPEN_STATUSES],
     };
     patchItems((prev) => prev.map((item) => (item.id === settingsItem.id ? { ...item, prefs } : item)));
+    setWidgetPage((prev) => ({ ...prev, [settingsItem.id]: 0 }));
+    closeSettings();
+  }
+
+  function closeSettings() {
     setSettingsId(null);
     setEpicQuery('');
+    setEpicOpen(false);
+    setSortOpen(false);
+    setStatusOpen(false);
     setTitleError('');
   }
 
@@ -969,84 +978,6 @@ export function BoardWidgets(props: {
                 {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
               </div>
               <div>
-                <input
-                  ref={epicInputRef}
-                  type="text"
-                  className="h-6 w-full rounded border border-slate-200 px-1.5"
-                  maxLength={TITLE_MAX}
-                  placeholder="Эпик"
-                  value={epicQuery}
-                  onFocus={() => {
-                    setEpicOpen(true);
-                    setEpicShown(EPIC_PAGE);
-                  }}
-                  onChange={(event) => {
-                    setEpicQuery(event.target.value);
-                    setEpicOpen(true);
-                    setEpicShown(EPIC_PAGE);
-                  }}
-                />
-                <DropMenu
-                  open={epicOpen}
-                  anchor={epicInputRef.current}
-                  onClose={() => setEpicOpen(false)}
-                  onScrollEnd={() => setEpicShown((count) => count + EPIC_PAGE)}
-                  stamp={shownEpics.length}
-                >
-                  {shownEpics.length === 0 ? (
-                    <div className="px-2 py-1 text-xs text-slate-400">Нет эпиков</div>
-                  ) : (
-                    shownEpics.map((epic) => (
-                      <button
-                        key={epic.key}
-                        type="button"
-                        className="flex w-full min-w-0 items-baseline gap-1 px-2 py-1 text-left text-xs hover:bg-slate-50"
-                        onClick={() => {
-                          setDraft((prev) => ({ ...prev, epics: prev.epics.includes(epic.key) ? prev.epics : [...prev.epics, epic.key] }));
-                          setEpicQuery('');
-                          setEpicShown(EPIC_PAGE);
-                          setEpicOpen(false);
-                        }}
-                      >
-                        <span className="shrink-0 font-medium">{epic.key}</span>
-                        {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
-                      </button>
-                    ))
-                  )}
-                </DropMenu>
-                {draft.epics.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {draft.epics.map((key) => {
-                    const epic = boardEpics.find((item) => item.key === key);
-                    const display = epic?.display || '';
-                    return (
-                      <InstantTip key={key} text={display ? `${key}: ${display}` : key} className="inline-flex">
-                        <span className="inline-flex h-5 max-w-full items-center gap-0.5 rounded border border-sky-300 bg-sky-50 pl-1.5 pr-0.5 text-[10px] text-sky-900">
-                          <span className="min-w-0 truncate">{epicBadgeText(key, display)}</span>
-                          <button
-                            type="button"
-                            className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-sky-100"
-                            onClick={() => setDraft((prev) => ({ ...prev, epics: prev.epics.filter((item) => item !== key) }))}
-                          >
-                            <XIcon className="h-3 w-3" />
-                          </button>
-                        </span>
-                      </InstantTip>
-                    );
-                  })}
-                  {draft.epics.length > 1 && (
-                    <button
-                      type="button"
-                      className="h-5 px-1 text-[10px] text-slate-500 hover:underline"
-                      onClick={() => setDraft((prev) => ({ ...prev, epics: [] }))}
-                    >
-                      Сбросить
-                    </button>
-                  )}
-                </div>
-                )}
-              </div>
-              <div>
                 <button
                   ref={statusInputRef}
                   type="button"
@@ -1117,7 +1048,7 @@ export function BoardWidgets(props: {
                   })}
                 </div>
               </div>
-              <div className="col-span-2 @min-[56rem]:col-span-4">
+              <div>
                 <button
                   ref={sortInputRef}
                   type="button"
@@ -1209,6 +1140,84 @@ export function BoardWidgets(props: {
                 </div>
               </div>
             </div>
+            <div className="mt-1.5">
+              <input
+                ref={epicInputRef}
+                type="text"
+                className="h-6 w-full rounded border border-slate-200 px-1.5"
+                maxLength={TITLE_MAX}
+                placeholder="Эпик"
+                value={epicQuery}
+                onFocus={() => {
+                  setEpicOpen(true);
+                  setEpicShown(EPIC_PAGE);
+                }}
+                onChange={(event) => {
+                  setEpicQuery(event.target.value);
+                  setEpicOpen(true);
+                  setEpicShown(EPIC_PAGE);
+                }}
+              />
+              <DropMenu
+                open={epicOpen}
+                anchor={epicInputRef.current}
+                onClose={() => setEpicOpen(false)}
+                onScrollEnd={() => setEpicShown((count) => count + EPIC_PAGE)}
+                stamp={shownEpics.length}
+              >
+                {shownEpics.length === 0 ? (
+                  <div className="px-2 py-1 text-xs text-slate-400">Нет эпиков</div>
+                ) : (
+                  shownEpics.map((epic) => (
+                    <button
+                      key={epic.key}
+                      type="button"
+                      className="flex w-full min-w-0 items-baseline gap-1 px-2 py-1 text-left text-xs hover:bg-slate-50"
+                      onClick={() => {
+                        setDraft((prev) => ({ ...prev, epics: prev.epics.includes(epic.key) ? prev.epics : [...prev.epics, epic.key] }));
+                        setEpicQuery('');
+                        setEpicShown(EPIC_PAGE);
+                        setEpicOpen(false);
+                      }}
+                    >
+                      <span className="shrink-0 font-medium">{epic.key}</span>
+                      {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
+                    </button>
+                  ))
+                )}
+              </DropMenu>
+              {draft.epics.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {draft.epics.map((key) => {
+                    const epic = boardEpics.find((item) => item.key === key);
+                    const display = epic?.display || '';
+                    return (
+                      <InstantTip key={key} text={display ? `${key}: ${display}` : key} className="inline-flex">
+                        <span className="inline-flex h-5 max-w-full items-center gap-0.5 rounded border border-sky-300 bg-sky-50 pl-1.5 pr-0.5 text-[10px] text-sky-900">
+                          <span className="min-w-0 truncate">{epicBadgeText(key, display)}</span>
+                          <button
+                            type="button"
+                            className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-sky-100"
+                            onClick={() => setDraft((prev) => ({ ...prev, epics: prev.epics.filter((item) => item !== key) }))}
+                          >
+                            <XIcon className="h-3 w-3" />
+                          </button>
+                        </span>
+                      </InstantTip>
+                    );
+                  })}
+                  {draft.epics.length > 1 && (
+                    <button
+                      type="button"
+                      className="h-5 px-1 text-[10px] text-slate-500 hover:underline"
+                      onClick={() => setDraft((prev) => ({ ...prev, epics: [] }))}
+                    >
+                      Сбросить
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             <div className="mt-1.5 grid grid-cols-2 items-start gap-x-2">
               <StepSlider
                 label="Приоритет"
@@ -1224,7 +1233,14 @@ export function BoardWidgets(props: {
               />
             </div>
           </div>
-          <div className="flex shrink-0 justify-end border-t border-slate-100 px-2 py-1">
+          <div className="flex shrink-0 justify-end gap-1 border-t border-slate-100 px-2 py-1">
+            <button
+              type="button"
+              className="h-6 rounded px-2 text-slate-600 hover:bg-slate-100"
+              onClick={closeSettings}
+            >
+              Отменить
+            </button>
             <button
               type="button"
               className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
@@ -1239,9 +1255,15 @@ export function BoardWidgets(props: {
     if (rows.length === 0) {
       return <div className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-slate-400">Чисто</div>;
     }
+    const limit = snapLimit(item.prefs.limit);
+    const pageCount = Math.max(1, Math.ceil(rows.length / limit));
+    const page = Math.min(widgetPage[item.id] || 0, pageCount - 1);
+    const pageRows = rows.slice(page * limit, page * limit + limit);
+    const canPage = rows.length > limit;
     return (
+      <div className="flex min-h-0 flex-1 flex-col">
       <ul className="min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
-        {rows.slice(0, item.prefs.limit).map((issue) => {
+        {pageRows.map((issue) => {
           const color = item.prefs.color;
           const hovered = hoverIssue === issue.key;
           const crosshair = hovered ? (linkHover ? hexTint(color, 0.42) : color) : '#94a3b8';
@@ -1293,6 +1315,35 @@ export function BoardWidgets(props: {
           );
         })}
       </ul>
+      {canPage ? (
+        <div
+          className="flex h-6 shrink-0 items-center justify-between border-t px-1"
+          style={{ borderColor: hexTint(item.prefs.color, 0.28), background: hexTint(item.prefs.color, 0.08) }}
+        >
+          <button
+            type="button"
+            disabled={page <= 0}
+            className="h-5 rounded px-1.5 text-[11px] hover:bg-white/70 disabled:hover:bg-transparent"
+            style={{ color: darkenHex(item.prefs.color, 0.35) }}
+            onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page - 1 }))}
+          >
+            Назад
+          </button>
+          <span className="tabular-nums text-[10px] text-slate-500">
+            {page * limit + 1}–{Math.min(rows.length, (page + 1) * limit)} · {rows.length}
+          </span>
+          <button
+            type="button"
+            disabled={page >= pageCount - 1}
+            className="h-5 rounded px-1.5 text-[11px] hover:bg-white/70 disabled:hover:bg-transparent"
+            style={{ color: darkenHex(item.prefs.color, 0.35) }}
+            onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page + 1 }))}
+          >
+            Далее
+          </button>
+        </div>
+      ) : null}
+      </div>
     );
   }
 
