@@ -136,10 +136,9 @@ const MISSING_MARKS: Array<{
   { letter: 'T', tip: 'Нет тестировщика', missing: (issue) => !issue.qaDisplay?.trim() },
 ];
 
-export const WIDGET_PANEL_MIN_PX = 340;
-export const WIDGET_PANEL_DEFAULT_PX = 348;
+export const WIDGET_PANEL_MIN_PX = 280;
+export const WIDGET_PANEL_DEFAULT_PX = 288;
 const LIMIT_STEPS = [5, 10, 20, 50] as const;
-const LIMIT_SLIDER = LIMIT_STEPS.map((step) => ({ key: String(step), label: String(step), color: '#0369a1' }));
 export const WIDGET_SPLIT_PX = 6;
 
 export function loadWidgetHeight(): number {
@@ -613,8 +612,8 @@ function StepSlider<T extends string>(props: {
   const start = props.steps[0]?.color || fill;
   const markShift = (item: number) => (item === 0 ? '0' : item === count - 1 ? '-100%' : '-50%');
   return (
-    <div className="rounded border border-slate-200 px-2 py-1.5">
-      <div className="mb-1 flex items-baseline gap-1 text-[11px] leading-none">
+    <div className="rounded border border-slate-200 px-1.5 py-1">
+      <div className="flex items-baseline gap-1 text-[11px] leading-none">
         <span className="text-slate-500">{props.label}:</span>
         <span className="font-semibold" style={{ color: fill }}>
           {selected?.label}
@@ -622,7 +621,7 @@ function StepSlider<T extends string>(props: {
       </div>
       <div
         ref={trackRef}
-        className="relative cursor-pointer select-none py-1"
+        className="relative mt-0.5 cursor-pointer select-none"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           pick(event.clientX);
@@ -632,7 +631,7 @@ function StepSlider<T extends string>(props: {
           pick(event.clientX);
         }}
       >
-        <div className="pointer-events-none absolute top-[9px] right-0 left-0 h-1 rounded bg-slate-200">
+        <div className="pointer-events-none absolute top-[5px] right-0 left-0 h-1 rounded bg-slate-200">
           <div
             className="h-full rounded"
             style={{
@@ -651,13 +650,13 @@ function StepSlider<T extends string>(props: {
               {item === index ? (
                 <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: fill }} />
               ) : (
-                <span className="h-2.5 w-px bg-slate-300" />
+                <span className="h-2 w-px bg-slate-300" />
               )}
             </div>
           ))}
         </div>
       </div>
-      <div className="mt-0.5 flex justify-between text-[10px] leading-none text-slate-400">
+      <div className="mt-px flex justify-between text-[9px] leading-none text-slate-400">
         <span>{props.steps[0]?.label}</span>
         <span>{props.steps[count - 1]?.label}</span>
       </div>
@@ -944,9 +943,9 @@ export function BoardWidgets(props: {
     const rows = collectWidgetIssues(props.issues, item.kind, props.columnOf, settingsId === item.id ? draft : item.prefs);
     if (settingsId === item.id) {
       return (
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[11px] text-slate-700">
-          <div className="grid grid-cols-2 items-start gap-x-5">
-            <div className="min-w-0 space-y-4">
+        <div className="@container flex min-h-0 flex-1 flex-col text-[11px] text-slate-700">
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+            <div className="grid grid-cols-2 items-start gap-x-2 gap-y-1.5 @min-[36rem]:grid-cols-3 @min-[56rem]:grid-cols-4">
               <div>
                 <div className="flex items-center gap-1.5">
                   <ColorField
@@ -958,7 +957,6 @@ export function BoardWidgets(props: {
                   <input
                     type="text"
                     className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
-                    style={{ maxWidth: '30ch' }}
                     maxLength={TITLE_MAX}
                     placeholder="Заголовок"
                     value={draft.title}
@@ -970,32 +968,11 @@ export function BoardWidgets(props: {
                 </div>
                 {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
               </div>
-              <StepSlider
-                label="Приоритет"
-                steps={PRIORITY_STEPS}
-                value={draft.priorityStep}
-                onChange={(priorityStep) => setDraft((prev) => ({ ...prev, priorityStep }))}
-              />
-              <StepSlider
-                label="Дедлайн"
-                steps={DEADLINE_STEPS}
-                value={draft.deadlineStep}
-                onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
-              />
-              <StepSlider
-                label="Задач"
-                steps={LIMIT_SLIDER}
-                value={String(snapLimit(draft.limit))}
-                onChange={(limit) => setDraft((prev) => ({ ...prev, limit: Number(limit) }))}
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-3 border-l border-slate-200 pl-5">
               <div>
                 <input
                   ref={epicInputRef}
                   type="text"
                   className="h-6 w-full rounded border border-slate-200 px-1.5"
-                  style={{ maxWidth: '30ch' }}
                   maxLength={TITLE_MAX}
                   placeholder="Эпик"
                   value={epicQuery}
@@ -1074,7 +1051,6 @@ export function BoardWidgets(props: {
                   ref={statusInputRef}
                   type="button"
                   className="flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
-                  style={{ maxWidth: '30ch' }}
                   onClick={() => setStatusOpen((open) => !open)}
                 >
                   Тип статуса
@@ -1122,12 +1098,30 @@ export function BoardWidgets(props: {
                 </div>
                 )}
               </div>
-              <div>
+              <div className="flex h-6 items-center gap-1.5">
+                <span className="shrink-0 text-slate-500">Задач</span>
+                <div className="flex h-6 min-w-0 flex-1 overflow-hidden rounded border border-slate-200">
+                  {LIMIT_STEPS.map((step) => {
+                    const active = snapLimit(draft.limit) === step;
+                    return (
+                      <button
+                        key={step}
+                        type="button"
+                        aria-pressed={active}
+                        className={`min-w-0 flex-1 ${active ? 'bg-sky-700 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+                        onClick={() => setDraft((prev) => ({ ...prev, limit: step }))}
+                      >
+                        {step}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="col-span-2 @min-[56rem]:col-span-4">
                 <button
                   ref={sortInputRef}
                   type="button"
                   className="flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
-                  style={{ maxWidth: '30ch' }}
                   onClick={() => setSortOpen((open) => !open)}
                 >
                   Сортировка
@@ -1215,8 +1209,22 @@ export function BoardWidgets(props: {
                 </div>
               </div>
             </div>
+            <div className="mt-1.5 grid grid-cols-2 items-start gap-x-2">
+              <StepSlider
+                label="Приоритет"
+                steps={PRIORITY_STEPS}
+                value={draft.priorityStep}
+                onChange={(priorityStep) => setDraft((prev) => ({ ...prev, priorityStep }))}
+              />
+              <StepSlider
+                label="Дедлайн"
+                steps={DEADLINE_STEPS}
+                value={draft.deadlineStep}
+                onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
+              />
+            </div>
           </div>
-          <div className="mt-3 flex justify-end">
+          <div className="flex shrink-0 justify-end border-t border-slate-100 px-2 py-1">
             <button
               type="button"
               className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
