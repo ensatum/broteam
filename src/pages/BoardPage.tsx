@@ -35,7 +35,13 @@ import IssuePanel from '../components/IssuePanel';
 import { PointsSumBadge } from '../components/StoryPointsControl';
 import { LoadTrack } from '../components/LoadTrack';
 import SummaryDock, { PeriodField } from '../components/SummaryDock';
-import { BoardWidgets } from '../components/BoardWidgets';
+import {
+  BoardWidgets,
+  loadWidgetHeight,
+  saveWidgetHeight,
+  WIDGET_PANEL_MIN_PX,
+  WIDGET_SPLIT_PX,
+} from '../components/BoardWidgets';
 import { RunSpinner, stopBoardRefresh } from '../components/ApiRunControls';
 import { InstantTip, showTitleIfCut } from '../components/InstantTip';
 import { ConsoleDock } from '../components/ConsoleDock';
@@ -752,6 +758,7 @@ export default function BoardPage(props: Props) {
   const castPersonId = summaryPersonId;
   const [summaryMode, setSummaryMode] = useState(() => loadFlag('broteam.summaryMode', false));
   const [widgetsOpen, setWidgetsOpen] = useState(() => loadFlag('broteam.widgetsOpen', true));
+  const [widgetPanelH, setWidgetPanelH] = useState(loadWidgetHeight);
   const [listLines, setListLines] = useState<'one' | 'two'>(() => loadListLines());
   const [pickedIssueKey, setPickedIssueKey] = useState<string | null>(null);
   const [summaryRows, setSummaryRows] = useState<SummaryRow[]>([]);
@@ -991,6 +998,8 @@ export default function BoardPage(props: Props) {
     draftsOpen: false,
     tableShown: true,
     panelFloor: DRAFTS_MIN_PX,
+    widgetsOpen: true,
+    widgetPanelH: WIDGET_PANEL_MIN_PX,
   });
 
   const matrixMatches =
@@ -1726,28 +1735,22 @@ export default function BoardPage(props: Props) {
         }
       }
       if (splitDragging.current && centerRef.current) {
-        const rect = centerRef.current.getBoundingClientRect();
-        if (rect.height > 0) {
-          let fraction = Math.min(0.92, Math.max(0.08, (e.clientY - rect.top) / rect.height));
-          const slot = rect.height * fraction - 12;
-          if (metrics.tableShown && metrics.compactH > 0 && slot < metrics.compactH) {
-            fraction = Math.min(0.92, Math.max(fraction, (metrics.compactH + 12) / rect.height));
-          } else if (!metrics.tableShown && metrics.compactH > 0 && slot < metrics.compactH) {
-            if (holdReason.current !== 'user') {
-              holdReason.current = 'drag';
-              setHoldHidden(true);
-            }
-          } else if (holdReason.current === 'drag') {
-            holdReason.current = null;
-            setHoldHidden(false);
-          }
-          draggedTable.current = true;
-          setTableFraction(fraction);
-        }
+        const tableH = tableHostEl.current?.clientHeight ?? 0;
+        const room = tableH + metrics.widgetPanelH;
+        const maxH = Math.max(WIDGET_PANEL_MIN_PX, room - metrics.compactH - WIDGET_SPLIT_PX);
+        const next = Math.min(maxH, Math.max(WIDGET_PANEL_MIN_PX, centerRef.current.getBoundingClientRect().bottom - e.clientY));
+        draggedTable.current = true;
+        setWidgetPanelH(next);
       }
     };
     const onUp = () => {
       dragging.current = null;
+      if (splitDragging.current) {
+        setWidgetPanelH((height) => {
+          saveWidgetHeight(height);
+          return height;
+        });
+      }
       splitDragging.current = false;
       document.body.classList.remove('bro-drag-row', 'bro-drag-col');
       document.body.style.userSelect = '';
@@ -1939,10 +1942,21 @@ export default function BoardPage(props: Props) {
       setTablePref(next);
       saveTableMode(next);
     }
-  }, [centerBox.w, centerBox.h, tableFraction, tableShown, issuesOpen, props.activeBoardId, showGroupRow]);
+  }, [centerBox.w, centerBox.h, tableFraction, tableShown, issuesOpen, props.activeBoardId, showGroupRow, widgetPanelH]);
   useEffect(() => {
     if (!tableShown && !issuesOpen) setFiltersOpen(false);
   }, [tableShown, issuesOpen]);
+  useEffect(() => {
+    if (!matrix || !tableShown || !widgetsOpen || tableViewport.h <= 0) return;
+    const rows = matrix.developers.length + 1;
+    const compactNeed = tableHeight(rows, COMPACT_HEADER_PX * (showGroupRow ? 2 : 1), COMPACT_ROW_PX);
+    const room = tableViewport.h + widgetPanelH;
+    const maxH = Math.max(WIDGET_PANEL_MIN_PX, room - compactNeed - WIDGET_SPLIT_PX);
+    const next = Math.min(maxH, Math.max(WIDGET_PANEL_MIN_PX, widgetPanelH));
+    if (next === widgetPanelH) return;
+    setWidgetPanelH(next);
+    saveWidgetHeight(next);
+  }, [matrix, tableShown, widgetsOpen, tableViewport.h, widgetPanelH, showGroupRow]);
   const sprintCounts = sourceMatrix?.sprintCounts || [];
   const reviewerCounts = sourceMatrix?.reviewerCounts || [];
   const qaCounts = sourceMatrix?.qaCounts || [];
@@ -3425,13 +3439,24 @@ export default function BoardPage(props: Props) {
   const compactH = tableHeight(bodyRows, compactHeaderPx, COMPACT_ROW_PX);
   const fullW = tableWidth(dataCols, FULL_COL_PX);
   const fullNeedH = tableHeight(bodyRows, fullHeaderPx, MAX_ROW_PX);
-  layoutRef.current = { filtersOpen, issuesOpen, compactW, compactH, filtersWidth, draftsOpen, tableShown, panelFloor };
+  layoutRef.current = {
+    filtersOpen,
+    issuesOpen,
+    compactW,
+    compactH,
+    filtersWidth,
+    draftsOpen,
+    tableShown,
+    panelFloor,
+    widgetsOpen,
+    widgetPanelH,
+  };
   const slotHeight =
     centerBox.h <= 0
       ? 0
-      : issuesOpen
-        ? Math.max(0, centerBox.h * tableFraction - 12)
-        : Math.max(0, centerBox.h - 44);
+      : tableViewport.h > 0
+        ? tableViewport.h
+        : Math.max(0, centerBox.h - 32 - (widgetsOpen && tableShown ? widgetPanelH + WIDGET_SPLIT_PX : 0));
   const tableMode = resolveTableMode({
     width: centerBox.w,
     height: slotHeight,
@@ -3489,13 +3514,14 @@ export default function BoardPage(props: Props) {
     modeExpect.current = mode;
     sizeSide.current = null;
     draggedTable.current = true;
-    if (centerBox.h > 0) {
-      const fraction = (needH + 16) / centerBox.h;
-      if (mode === 'full' && issuesOpen && fraction > 0.92) setIssuesOpen(false);
-      else {
-        if (!issuesOpen && mode === 'mini') setIssuesOpen(true);
-        setTableFraction(Math.min(0.92, Math.max(0.08, fraction)));
-      }
+    if (widgetsOpen && tableShown && tableViewport.h > 0) {
+      const room = tableViewport.h + widgetPanelH;
+      const next = Math.min(
+        Math.max(WIDGET_PANEL_MIN_PX, room - compactH - WIDGET_SPLIT_PX),
+        Math.max(WIDGET_PANEL_MIN_PX, room - needH - WIDGET_SPLIT_PX),
+      );
+      setWidgetPanelH(next);
+      saveWidgetHeight(next);
     }
     setTablePref(mode);
     saveTableMode(mode);
@@ -3514,11 +3540,6 @@ export default function BoardPage(props: Props) {
       setFiltersOpen(filters);
       if (!drafts && rightTool === 'drafts') setRightTool('off');
       setDraftsFraction(fraction);
-    }
-    if (centerBox.h > 0 && issuesOpen) {
-      const fractionForNeed = (needH + 16) / centerBox.h;
-      if (fractionForNeed > 0.9) setIssuesOpen(false);
-      else setTableFraction(Math.min(0.9, Math.max(0.08, fractionForNeed)));
     }
     holdReason.current = null;
     setHoldHidden(false);
@@ -5445,10 +5466,17 @@ export default function BoardPage(props: Props) {
           </div>
           </div>
           )}
+          {tableShown && widgetsOpen && tableMode !== 'hidden' && paintStage !== 'rails' && (
+            <div
+              className="h-1.5 shrink-0 cursor-row-resize border-y border-slate-200 bg-slate-100 hover:bg-slate-200"
+              onMouseDown={startSplitResize}
+            />
+          )}
           {widgetsOpen && paintStage !== 'rails' && matrix && (
             <BoardWidgets
               boards={props.boards}
               activeBoardId={props.activeBoardId}
+              height={tableShown ? widgetPanelH : undefined}
               issues={uniqueMatrixIssues(matrix).filter((issue) => {
                 if (finalKeys?.has(issue.statusKey)) return false;
                 if (castPersonId == null) return true;

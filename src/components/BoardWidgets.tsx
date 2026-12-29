@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { BoardMatrix, SavedBoard, TrackerIssue } from '@shared/types';
 import {
   deadlineDaysLeft,
@@ -9,38 +10,68 @@ import {
   issueLastActivityMs,
   type DeadlineTone,
 } from '@shared/columnMeta';
-import { isAboveNormalPriority, priorityOrderOf } from '@shared/priority';
-import { ArrowLeftIcon, ArrowRightIcon, CrosshairIcon, EyeOffIcon, GearIcon } from './Icons';
+import { NORMAL_PRIORITY_ORDER, priorityOrderOf } from '@shared/priority';
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CrosshairIcon,
+  EyeIcon,
+  EyeOffIcon,
+  GearIcon,
+  XIcon,
+} from './Icons';
 import { InstantTip } from './InstantTip';
 import { epicOptions, type EpicRef } from './EpicFilter';
+import ColorField from './ColorField';
 import { darkenHex, hexTint } from '@shared/types';
 
-export type WidgetKind = 'deadline' | 'priority' | 'stale' | 'scope' | 'roles';
+export type WidgetKind = 'deadline' | 'priority' | 'stale' | 'roles' | 'custom';
 type SortKey = 'epic' | 'priority' | 'deadline' | 'status';
+type SortDir = 'asc' | 'desc';
+type SortSpec = { key: SortKey; dir: SortDir };
+type PriorityStep = 'blocker' | 'critical' | 'normal' | 'minor' | 'any';
+type DeadlineStep = 'overdue' | 'soon' | 'later' | 'any';
 
 type WidgetIssue = TrackerIssue & { statusColor?: string; statusTitle?: string };
 
-type WidgetPrefs = {
+export type WidgetPrefs = {
   epics: string[];
-  priorities: string[];
-  deadlines: DeadlineTone[];
+  priorityStep: PriorityStep;
+  deadlineStep: DeadlineStep;
   statusTypes: string[];
-  sorts: SortKey[];
+  sorts: SortSpec[];
   limit: number;
   color: string;
   title: string;
 };
 
+export type WidgetItem = {
+  id: string;
+  kind: WidgetKind;
+  hidden: boolean;
+  prefs: WidgetPrefs;
+};
+
+type StoredWidgets = {
+  items: WidgetItem[];
+  wide: boolean;
+  wideId: string | null;
+};
+
+const STORE_KEY = 'broteam.widgets';
+const HEIGHT_KEY = 'broteam.widgetHeight';
 const ORDER_KEY = 'broteam.widgetOrder';
 const HIDDEN_KEY = 'broteam.widgetHidden';
 const PREFS_KEY = 'broteam.widgetPrefs';
-const DEFAULT_ORDER: WidgetKind[] = ['deadline', 'priority', 'stale', 'roles', 'scope'];
+const DEFAULT_KINDS: WidgetKind[] = ['deadline', 'priority', 'stale', 'roles'];
 const TITLES: Record<WidgetKind, string> = {
   deadline: 'Срок',
   priority: 'Приоритет',
   stale: 'Без движения',
   roles: 'Без ролей',
-  scope: 'Отбор',
+  custom: 'Отбор',
 };
 const SORTS: Array<{ key: SortKey; label: string }> = [
   { key: 'deadline', label: 'Срок' },
@@ -48,26 +79,27 @@ const SORTS: Array<{ key: SortKey; label: string }> = [
   { key: 'epic', label: 'Эпик' },
   { key: 'status', label: 'Тип статуса' },
 ];
-const DEADLINES: Array<{ key: DeadlineTone; label: string; color: string }> = [
-  { key: 'overdue', label: 'Срок прошёл', color: '#dc2626' },
-  { key: 'soon', label: 'Сегодня или 5 дней', color: '#d97706' },
-  { key: 'later', label: 'Дальше', color: '#2563eb' },
+const PRIORITY_STEPS: Array<{ key: PriorityStep; label: string }> = [
+  { key: 'blocker', label: 'Блокер' },
+  { key: 'critical', label: 'Критичный' },
+  { key: 'normal', label: 'Средний' },
+  { key: 'minor', label: 'Низкий' },
+  { key: 'any', label: 'Не важно' },
 ];
-const DEADLINE_CLASS: Record<DeadlineTone, string> = {
-  overdue: 'text-red-600',
-  soon: 'text-amber-500',
-  later: 'text-sky-500',
+const DEADLINE_STEPS: Array<{ key: DeadlineStep; label: string }> = [
+  { key: 'overdue', label: 'Прошёл' },
+  { key: 'soon', label: 'Ближайшие 5 дн' },
+  { key: 'later', label: 'Больше 5 дн' },
+  { key: 'any', label: 'Не важно' },
+];
+const PRIORITY_RANK: Record<Exclude<PriorityStep, 'any'>, number> = {
+  blocker: 0,
+  critical: 1,
+  normal: 2,
+  minor: 3,
 };
-const MISSING_MARKS: Array<{
-  letter: string;
-  tip: string;
-  missing: (issue: TrackerIssue) => boolean;
-}> = [
-  { letter: 'D', tip: 'Нет разработчика', missing: (issue) => !issue.assigneeDisplay?.trim() },
-  { letter: 'R', tip: 'Нет ревьюера', missing: (issue) => !issue.reviewerDisplay?.trim() },
-  { letter: 'T', tip: 'Нет тестировщика', missing: (issue) => !issue.qaDisplay?.trim() },
-];
-const DAY_MS = 24 * 60 * 60 * 1000;
+const DEADLINE_RANK: Record<DeadlineTone, number> = { overdue: 0, soon: 1, later: 2 };
+const OPEN_STATUSES = ['new', 'inProgress', 'paused'];
 const STATUS_TYPES: Array<{ key: string; label: string }> = [
   { key: 'new', label: 'Новый' },
   { key: 'inProgress', label: 'В работе' },
@@ -87,20 +119,58 @@ const DEFAULT_COLORS: Record<WidgetKind, string> = {
   priority: '#ea580c',
   stale: '#1d4ed8',
   roles: '#7c3aed',
-  scope: '#0891b2',
+  custom: '#0891b2',
 };
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
+const TITLE_MIN = 5;
+const TITLE_MAX = 30;
+const EPIC_PAGE = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MISSING_MARKS: Array<{
+  letter: string;
+  tip: string;
+  missing: (issue: TrackerIssue) => boolean;
+}> = [
+  { letter: 'D', tip: 'Нет разработчика', missing: (issue) => !issue.assigneeDisplay?.trim() },
+  { letter: 'R', tip: 'Нет ревьюера', missing: (issue) => !issue.reviewerDisplay?.trim() },
+  { letter: 'T', tip: 'Нет тестировщика', missing: (issue) => !issue.qaDisplay?.trim() },
+];
 
-function defaultPrefs(kind: WidgetKind = 'scope'): WidgetPrefs {
+export const WIDGET_PANEL_MIN_PX = 262;
+export const WIDGET_PANEL_DEFAULT_PX = 320;
+export const WIDGET_SPLIT_PX = 6;
+
+export function loadWidgetHeight(): number {
+  try {
+    const n = Number(localStorage.getItem(HEIGHT_KEY));
+    if (Number.isFinite(n) && n >= WIDGET_PANEL_MIN_PX) return Math.round(n);
+  } catch {
+    /* ignore */
+  }
+  return WIDGET_PANEL_DEFAULT_PX;
+}
+
+export function saveWidgetHeight(height: number) {
+  localStorage.setItem(HEIGHT_KEY, String(Math.round(height)));
+}
+
+function defaultSorts(): SortSpec[] {
+  return [
+    { key: 'deadline', dir: 'asc' },
+    { key: 'priority', dir: 'asc' },
+  ];
+}
+
+function defaultPrefs(kind: WidgetKind): WidgetPrefs {
   return {
     epics: [],
-    priorities: [],
-    deadlines: [],
-    statusTypes: [],
-    sorts: ['deadline', 'priority'],
+    priorityStep: kind === 'priority' ? 'critical' : 'any',
+    deadlineStep: kind === 'deadline' ? 'later' : 'any',
+    statusTypes: [...OPEN_STATUSES],
+    sorts: defaultSorts(),
     limit: 10,
     color: DEFAULT_COLORS[kind],
-    title: '',
+    title: TITLES[kind],
   };
 }
 
@@ -185,6 +255,12 @@ function MetaTip(props: { text: string; className?: string; children: ReactNode 
   );
 }
 
+const DEADLINE_CLASS: Record<DeadlineTone, string> = {
+  overdue: 'text-red-600',
+  soon: 'text-amber-500',
+  later: 'text-sky-500',
+};
+
 function WidgetMeta(props: { issue: TrackerIssue; kind: WidgetKind }) {
   const date = deadlineDate(props.issue);
   const tone = issueDeadlineTone(props.issue);
@@ -233,78 +309,206 @@ function WidgetMeta(props: { issue: TrackerIssue; kind: WidgetKind }) {
   );
 }
 
-function loadOrder(): WidgetKind[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(ORDER_KEY) || '[]') as unknown;
-    if (!Array.isArray(raw)) return DEFAULT_ORDER;
-    const next = raw.filter((item): item is WidgetKind => DEFAULT_ORDER.includes(item as WidgetKind));
-    for (const kind of DEFAULT_ORDER) if (!next.includes(kind)) next.push(kind);
-    return next;
-  } catch {
-    return DEFAULT_ORDER;
-  }
+function isPriorityStep(value: unknown): value is PriorityStep {
+  return PRIORITY_STEPS.some((step) => step.key === value);
 }
 
-function loadHidden(): boolean {
-  try {
-    return localStorage.getItem(HIDDEN_KEY) === '1';
-  } catch {
-    return false;
-  }
+function isDeadlineStep(value: unknown): value is DeadlineStep {
+  return DEADLINE_STEPS.some((step) => step.key === value);
 }
 
-function loadPrefs(): Record<WidgetKind, WidgetPrefs> {
-  const fallback = {
-    deadline: defaultPrefs('deadline'),
-    priority: defaultPrefs('priority'),
-    stale: defaultPrefs('stale'),
-    roles: defaultPrefs('roles'),
-    scope: defaultPrefs('scope'),
-  };
-  try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') as Partial<Record<WidgetKind, Partial<WidgetPrefs>>>;
-    for (const kind of DEFAULT_ORDER) {
-      const item = raw[kind];
-      if (!item) continue;
-      fallback[kind] = {
-        epics: Array.isArray(item.epics) ? item.epics.filter((value) => typeof value === 'string') : [],
-        priorities: Array.isArray(item.priorities) ? item.priorities.filter((value) => typeof value === 'string') : [],
-        deadlines: Array.isArray(item.deadlines)
-          ? item.deadlines.filter((value): value is DeadlineTone => value === 'overdue' || value === 'soon' || value === 'later')
-          : [],
-        statusTypes: Array.isArray(item.statusTypes) ? item.statusTypes.filter((value) => typeof value === 'string') : [],
-        sorts: Array.isArray(item.sorts)
-          ? item.sorts.filter((value): value is SortKey => SORTS.some((sort) => sort.key === value))
-          : ['deadline', 'priority'],
-        limit: typeof item.limit === 'number' && item.limit >= 1 ? Math.min(50, Math.round(item.limit)) : 10,
-        color: typeof item.color === 'string' && COLOR_RE.test(item.color) ? item.color : DEFAULT_COLORS[kind],
-        title: typeof item.title === 'string' ? item.title.trim().slice(0, 40) : '',
-      };
-      if (!fallback[kind].sorts.length) fallback[kind].sorts = ['deadline', 'priority'];
+function isSortKey(value: unknown): value is SortKey {
+  return SORTS.some((sort) => sort.key === value);
+}
+
+function parseSorts(raw: unknown): SortSpec[] {
+  if (!Array.isArray(raw)) return defaultSorts();
+  const next: SortSpec[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && isSortKey(item) && !next.some((sort) => sort.key === item)) {
+      next.push({ key: item, dir: item === 'priority' ? 'desc' : 'asc' });
+      continue;
     }
-    return fallback;
-  } catch {
-    return fallback;
+    if (!item || typeof item !== 'object') continue;
+    const key = (item as { key?: unknown }).key;
+    const dir = (item as { dir?: unknown }).dir;
+    if (!isSortKey(key) || next.some((sort) => sort.key === key)) continue;
+    next.push({ key, dir: dir === 'desc' ? 'desc' : 'asc' });
   }
+  return next.length ? next : defaultSorts();
+}
+
+function parsePrefs(kind: WidgetKind, raw: Partial<WidgetPrefs> | undefined): WidgetPrefs {
+  const fallback = defaultPrefs(kind);
+  if (!raw) return fallback;
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, TITLE_MAX) : '';
+  return {
+    epics: Array.isArray(raw.epics) ? raw.epics.filter((value) => typeof value === 'string') : [],
+    priorityStep: isPriorityStep(raw.priorityStep) ? raw.priorityStep : fallback.priorityStep,
+    deadlineStep: isDeadlineStep(raw.deadlineStep) ? raw.deadlineStep : fallback.deadlineStep,
+    statusTypes: Array.isArray(raw.statusTypes)
+      ? raw.statusTypes.filter((value) => typeof value === 'string')
+      : [...OPEN_STATUSES],
+    sorts: parseSorts(raw.sorts),
+    limit: typeof raw.limit === 'number' && raw.limit >= 1 ? Math.min(50, Math.round(raw.limit)) : 10,
+    color: typeof raw.color === 'string' && COLOR_RE.test(raw.color) ? raw.color : DEFAULT_COLORS[kind],
+    title: title.length >= TITLE_MIN ? title : fallback.title,
+  };
+}
+
+function oldDeadlineStep(deadlines: unknown, kind: WidgetKind): DeadlineStep {
+  if (!Array.isArray(deadlines) || !deadlines.length) return kind === 'deadline' ? 'later' : 'any';
+  if (deadlines.includes('later')) return 'later';
+  if (deadlines.includes('soon')) return 'soon';
+  if (deadlines.includes('overdue')) return 'overdue';
+  return kind === 'deadline' ? 'later' : 'any';
+}
+
+function oldPriorityStep(priorities: unknown, kind: WidgetKind): PriorityStep {
+  if (!Array.isArray(priorities) || !priorities.length) return kind === 'priority' ? 'critical' : 'any';
+  const keys = priorities.filter((value): value is string => typeof value === 'string');
+  if (keys.includes('minor') || keys.includes('trivial') || keys.includes('minimal')) return 'minor';
+  if (keys.includes('normal')) return 'normal';
+  if (keys.includes('critical') || keys.includes('important')) return 'critical';
+  if (keys.includes('blocker')) return 'blocker';
+  return kind === 'priority' ? 'critical' : 'any';
+}
+
+function migrateLegacy(): StoredWidgets | null {
+  try {
+    const orderRaw = localStorage.getItem(ORDER_KEY);
+    const prefsRaw = localStorage.getItem(PREFS_KEY);
+    const hiddenRaw = localStorage.getItem(HIDDEN_KEY);
+    if (orderRaw == null && prefsRaw == null && hiddenRaw == null) return null;
+    const oldOrder = JSON.parse(orderRaw || '[]') as unknown;
+    const oldPrefs = JSON.parse(prefsRaw || '{}') as Record<string, Record<string, unknown>>;
+    const kinds = Array.isArray(oldOrder)
+      ? oldOrder.filter((item): item is string => typeof item === 'string')
+      : [];
+    const items: WidgetItem[] = [];
+    const seen = new Set<string>();
+    const pushKind = (kind: WidgetKind, hidden = false) => {
+      if (seen.has(kind) && kind !== 'custom') return;
+      seen.add(kind);
+      const raw = oldPrefs[kind === 'custom' ? 'scope' : kind] || {};
+      const prefs = parsePrefs(kind, {
+        epics: Array.isArray(raw.epics) ? (raw.epics as string[]) : [],
+        priorityStep: oldPriorityStep(raw.priorities, kind),
+        deadlineStep: oldDeadlineStep(raw.deadlines, kind),
+        statusTypes: Array.isArray(raw.statusTypes) && raw.statusTypes.length ? (raw.statusTypes as string[]) : OPEN_STATUSES,
+        sorts: parseSorts(raw.sorts),
+        limit: typeof raw.limit === 'number' ? raw.limit : 10,
+        color: typeof raw.color === 'string' ? raw.color : DEFAULT_COLORS[kind],
+        title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : TITLES[kind],
+      });
+      items.push({
+        id: kind === 'custom' ? 'custom-migrated' : kind,
+        kind,
+        hidden,
+        prefs,
+      });
+    };
+    for (const kind of kinds) {
+      if (kind === 'scope') {
+        const raw = oldPrefs.scope || {};
+        const customized =
+          hiddenRaw !== '1' &&
+          ((typeof raw.title === 'string' && raw.title.trim()) ||
+            (typeof raw.color === 'string' && raw.color !== DEFAULT_COLORS.custom) ||
+            (Array.isArray(raw.epics) && raw.epics.length) ||
+            (Array.isArray(raw.priorities) && raw.priorities.length) ||
+            (Array.isArray(raw.deadlines) && raw.deadlines.length) ||
+            (Array.isArray(raw.statusTypes) && raw.statusTypes.length));
+        if (customized) pushKind('custom', false);
+        continue;
+      }
+      if (kind === 'deadline' || kind === 'priority' || kind === 'stale' || kind === 'roles') pushKind(kind);
+    }
+    for (const kind of DEFAULT_KINDS) pushKind(kind);
+    return { items, wide: false, wideId: items[0]?.id ?? null };
+  } catch {
+    return null;
+  }
+}
+
+function defaultStore(): StoredWidgets {
+  const items = DEFAULT_KINDS.map((kind) => ({
+    id: kind,
+    kind,
+    hidden: false,
+    prefs: defaultPrefs(kind),
+  }));
+  return { items, wide: false, wideId: items[0]?.id ?? null };
+}
+
+function parseStore(raw: unknown): StoredWidgets | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = raw as Partial<StoredWidgets>;
+  if (!Array.isArray(data.items) || !data.items.length) return null;
+  const items: WidgetItem[] = [];
+  for (const item of data.items) {
+    if (!item || typeof item !== 'object') continue;
+    const kind = item.kind;
+    if (kind !== 'deadline' && kind !== 'priority' && kind !== 'stale' && kind !== 'roles' && kind !== 'custom') continue;
+    const id = typeof item.id === 'string' && item.id ? item.id : kind;
+    items.push({
+      id,
+      kind,
+      hidden: Boolean(item.hidden),
+      prefs: parsePrefs(kind, item.prefs),
+    });
+  }
+  if (!items.length) return null;
+  for (const kind of DEFAULT_KINDS) {
+    if (!items.some((item) => item.kind === kind)) {
+      items.push({ id: kind, kind, hidden: false, prefs: defaultPrefs(kind) });
+    }
+  }
+  const wideId = typeof data.wideId === 'string' && items.some((item) => item.id === data.wideId) ? data.wideId : items[0].id;
+  return { items, wide: Boolean(data.wide), wideId };
+}
+
+function loadStore(): StoredWidgets {
+  try {
+    const parsed = parseStore(JSON.parse(localStorage.getItem(STORE_KEY) || 'null'));
+    if (parsed) return parsed;
+  } catch {
+    /* ignore */
+  }
+  const migrated = migrateLegacy();
+  const store = migrated || defaultStore();
+  localStorage.setItem(STORE_KEY, JSON.stringify(store));
+  return store;
+}
+
+function saveStore(store: StoredWidgets) {
+  localStorage.setItem(STORE_KEY, JSON.stringify(store));
 }
 
 function closedIssue(issue: TrackerIssue): boolean {
   return issueIsDone(issue) || issue.statusType === 'cancelled';
 }
 
+function issuePriorityStep(issue: TrackerIssue): Exclude<PriorityStep, 'any'> | null {
+  const order = priorityOrderOf(issue);
+  if (order == null) return null;
+  if (order >= 50) return 'blocker';
+  if (order > NORMAL_PRIORITY_ORDER) return 'critical';
+  if (order >= NORMAL_PRIORITY_ORDER) return 'normal';
+  return 'minor';
+}
+
 function matchesKind(issue: TrackerIssue, kind: WidgetKind): boolean {
-  if (kind === 'deadline') return issueDeadlineTone(issue) != null;
-  if (kind === 'priority') return isAboveNormalPriority(issue);
   if (kind === 'stale') return isIssueStale(issue);
   if (kind === 'roles') return missingRoles(issue).length > 0;
   return true;
 }
 
-function compareIssues(a: TrackerIssue, b: TrackerIssue, sorts: SortKey[]): number {
+function compareIssues(a: TrackerIssue, b: TrackerIssue, sorts: SortSpec[]): number {
   for (const sort of sorts) {
     let cmp = 0;
-    if (sort === 'priority') cmp = (priorityOrderOf(b) ?? 0) - (priorityOrderOf(a) ?? 0);
-    if (sort === 'deadline') {
+    if (sort.key === 'priority') cmp = (priorityOrderOf(a) ?? 0) - (priorityOrderOf(b) ?? 0);
+    if (sort.key === 'deadline') {
       const left = deadlineDaysLeft(a);
       const right = deadlineDaysLeft(b);
       if (left == null && right == null) cmp = 0;
@@ -312,8 +516,9 @@ function compareIssues(a: TrackerIssue, b: TrackerIssue, sorts: SortKey[]): numb
       else if (right == null) cmp = -1;
       else cmp = left - right;
     }
-    if (sort === 'epic') cmp = (a.epicDisplay || a.epicKey || '').localeCompare(b.epicDisplay || b.epicKey || '', 'ru');
-    if (sort === 'status') cmp = (STATUS_RANK[a.statusType || ''] ?? 9) - (STATUS_RANK[b.statusType || ''] ?? 9);
+    if (sort.key === 'epic') cmp = (a.epicDisplay || a.epicKey || '').localeCompare(b.epicDisplay || b.epicKey || '', 'ru');
+    if (sort.key === 'status') cmp = (STATUS_RANK[a.statusType || ''] ?? 9) - (STATUS_RANK[b.statusType || ''] ?? 9);
+    if (sort.dir === 'desc') cmp = -cmp;
     if (cmp) return cmp;
   }
   return widgetUrgency(b) - widgetUrgency(a) || a.key.localeCompare(b.key, 'en');
@@ -325,17 +530,23 @@ export function collectWidgetIssues(
   columnOf: (issue: TrackerIssue) => { color: string; title: string },
   prefs: WidgetPrefs,
 ): WidgetIssue[] {
-  const allowClosed = prefs.statusTypes.includes('done') || prefs.statusTypes.includes('cancelled');
+  const statusTypes = prefs.statusTypes.length ? prefs.statusTypes : OPEN_STATUSES;
+  const allowClosed = statusTypes.includes('done') || statusTypes.includes('cancelled');
+  const priorityLimit = prefs.priorityStep === 'any' ? 99 : PRIORITY_RANK[prefs.priorityStep];
+  const deadlineLimit = prefs.deadlineStep === 'any' ? 99 : DEADLINE_RANK[prefs.deadlineStep];
   const matched = issues.filter((issue) => {
     if (!allowClosed && closedIssue(issue)) return false;
     if (!matchesKind(issue, kind)) return false;
     if (prefs.epics.length && !prefs.epics.includes(issue.epicKey || '')) return false;
-    if (prefs.priorities.length && !prefs.priorities.includes(issue.priorityKey || '')) return false;
-    if (prefs.deadlines.length) {
-      const tone = issueDeadlineTone(issue);
-      if (!tone || !prefs.deadlines.includes(tone)) return false;
+    if (prefs.priorityStep !== 'any') {
+      const step = issuePriorityStep(issue);
+      if (step == null || PRIORITY_RANK[step] > priorityLimit) return false;
     }
-    if (prefs.statusTypes.length && !prefs.statusTypes.includes(issue.statusType || '')) return false;
+    if (prefs.deadlineStep !== 'any') {
+      const tone = issueDeadlineTone(issue);
+      if (!tone || DEADLINE_RANK[tone] > deadlineLimit) return false;
+    }
+    if (!statusTypes.includes(issue.statusType || '')) return false;
     return true;
   });
   return matched
@@ -358,75 +569,193 @@ function fillSlot(count: number, index: number): string {
   return 'col-span-3';
 }
 
+function epicBadgeText(key: string, display: string): string {
+  const short = display.trim().slice(0, 10);
+  return short ? `${key} ${short}` : key;
+}
+
+function StepSlider<T extends string>(props: {
+  left: string;
+  right: string;
+  steps: Array<{ key: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const count = props.steps.length;
+  const index = Math.max(0, props.steps.findIndex((step) => step.key === props.value));
+  const trackRef = useRef<HTMLDivElement>(null);
+  const pick = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const next = Math.round(((clientX - rect.left) / rect.width) * count - 0.5);
+    const clamped = Math.max(0, Math.min(count - 1, next));
+    props.onChange(props.steps[clamped]?.key ?? props.steps[0].key);
+  };
+  const selected = props.steps[index]?.label || '';
+  return (
+    <div className="mt-1">
+      <div className="flex items-center gap-1">
+        <span className="w-14 shrink-0 whitespace-nowrap text-[10px] leading-none text-slate-500">{props.left}</span>
+        <div
+          ref={trackRef}
+          className="relative min-w-0 flex-1 cursor-pointer select-none py-1"
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            pick(event.clientX);
+          }}
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            pick(event.clientX);
+          }}
+        >
+          <div
+            className="pointer-events-none absolute top-[9px] h-1 rounded bg-slate-200"
+            style={{ left: `${50 / count}%`, right: `${50 / count}%` }}
+          >
+            <div className="h-full rounded bg-slate-600" style={{ width: `${count <= 1 ? 0 : (index / (count - 1)) * 100}%` }} />
+          </div>
+          <div className="relative grid" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+            {props.steps.map((step, item) => (
+              <div key={step.key} className="flex justify-center">
+                <span
+                  className={`h-3 w-3 rounded-full ${item === index ? 'border border-white bg-slate-700' : 'bg-slate-300'}`}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+        <span className="w-14 shrink-0 whitespace-nowrap text-right text-[10px] leading-none text-slate-500">{props.right}</span>
+      </div>
+      <div className="mt-0.5 text-center text-[10px] font-medium text-slate-700">{selected}</div>
+    </div>
+  );
+}
+
+function DropMenu(props: {
+  open: boolean;
+  anchor: HTMLElement | null;
+  onClose: () => void;
+  onScrollEnd?: () => void;
+  children: ReactNode;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; width: number } | null>(null);
+  useEffect(() => {
+    if (!props.open || !props.anchor) return;
+    const box = props.anchor.getBoundingClientRect();
+    const width = Math.max(box.width, 220);
+    let left = box.left;
+    let top = box.bottom + 4;
+    if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
+    if (left < 8) left = 8;
+    if (top + 480 > window.innerHeight - 8) top = Math.max(8, box.top - Math.min(484, window.innerHeight - 16));
+    setPlace({ left, top, width });
+  }, [props.open, props.anchor]);
+  useEffect(() => {
+    if (!props.open) return;
+    const onDoc = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target) || props.anchor?.contains(target)) return;
+      props.onClose();
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [props.open, props.anchor, props.onClose]);
+  if (!props.open || !place) return null;
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="fixed z-[10040] max-h-[30rem] overflow-y-auto rounded border border-slate-300 bg-white py-1 shadow-lg"
+      style={{ left: place.left, top: place.top, width: place.width }}
+      onScroll={(event) => {
+        const node = event.currentTarget;
+        if (node.scrollHeight - node.scrollTop - node.clientHeight < 16) props.onScrollEnd?.();
+      }}
+    >
+      {props.children}
+    </div>,
+    document.body,
+  );
+}
+
 export function BoardWidgets(props: {
   issues: TrackerIssue[];
   boards?: SavedBoard[];
   activeBoardId?: number | null;
   fill?: boolean;
+  height?: number;
   columnOf: (issue: TrackerIssue) => { color: string; title: string };
   onPick: (issue: TrackerIssue) => void;
 }) {
+  const [store, setStore] = useState<StoredWidgets>(loadStore);
   const [editing, setEditing] = useState(false);
-  const [settingsKind, setSettingsKind] = useState<WidgetKind | null>(null);
+  const [settingsId, setSettingsId] = useState<string | null>(null);
   const [epicQuery, setEpicQuery] = useState('');
-  const [draft, setDraft] = useState<WidgetPrefs>(() => defaultPrefs('scope'));
-  const [order, setOrder] = useState<WidgetKind[]>(loadOrder);
-  const [scopeHidden, setScopeHidden] = useState(loadHidden);
-  const [prefs, setPrefs] = useState<Record<WidgetKind, WidgetPrefs>>(loadPrefs);
+  const [epicOpen, setEpicOpen] = useState(false);
+  const [epicShown, setEpicShown] = useState(EPIC_PAGE);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [titleError, setTitleError] = useState('');
+  const [draft, setDraft] = useState<WidgetPrefs>(() => defaultPrefs('custom'));
   const [boardEpics, setBoardEpics] = useState(() => epicsCurrentBoardFirst(props.issues, epicKeysOf(props.issues)));
-  const epics = boardEpics;
-  const priorities = useMemo(() => {
-    const byKey = new Map<string, { key: string; label: string; order: number }>();
-    for (const issue of props.issues) {
-      const key = issue.priorityKey?.trim();
-      if (!key || byKey.has(key)) continue;
-      byKey.set(key, { key, label: issue.priorityDisplay?.trim() || key, order: priorityOrderOf(issue) ?? 0 });
-    }
-    return [...byKey.values()].sort((a, b) => b.order - a.order || a.label.localeCompare(b.label, 'ru'));
-  }, [props.issues]);
-  const visible = order.filter((kind) => kind !== 'scope' || editing || !scopeHidden);
-  const shown = settingsKind ? visible.filter((kind) => kind === settingsKind) : visible;
+  const epicInputRef = useRef<HTMLInputElement>(null);
+  const sortInputRef = useRef<HTMLButtonElement>(null);
+  const dragSort = useRef<SortKey | null>(null);
+  const items = store.items;
+  const visible = items.filter((item) => editing || !item.hidden);
+  const settingsItem = settingsId ? items.find((item) => item.id === settingsId) || null : null;
+  const shown = settingsItem ? [settingsItem] : visible;
+  const wide = store.wide && !settingsItem && !editing;
+  const wideItem = visible.find((item) => item.id === store.wideId) || visible[0] || null;
   const epicNeedle = epicQuery.trim().toLowerCase();
-  const shownEpics = epics.filter((epic) => {
-    if (draft.epics.includes(epic.key)) return true;
+  const filteredEpics = boardEpics.filter((epic) => {
+    if (draft.epics.includes(epic.key)) return false;
     if (!epicNeedle) return true;
     return epic.key.toLowerCase().includes(epicNeedle) || epic.display.toLowerCase().includes(epicNeedle);
   });
+  const shownEpics = filteredEpics.slice(0, epicShown);
 
-  function move(kind: WidgetKind, dir: -1 | 1) {
-    setOrder((prev) => {
-      const index = prev.indexOf(kind);
+  function commit(next: StoredWidgets) {
+    setStore(next);
+    saveStore(next);
+  }
+
+  function patchItems(update: (prev: WidgetItem[]) => WidgetItem[]) {
+    commit({ ...store, items: update(store.items) });
+  }
+
+  function move(id: string, dir: -1 | 1) {
+    patchItems((prev) => {
+      const index = prev.findIndex((item) => item.id === id);
       const nextIndex = index + dir;
       if (index < 0 || nextIndex < 0 || nextIndex >= prev.length) return prev;
       const next = prev.slice();
       const [item] = next.splice(index, 1);
       next.splice(nextIndex, 0, item);
-      localStorage.setItem(ORDER_KEY, JSON.stringify(next));
       return next;
     });
   }
 
-  function toggleScopeHidden() {
-    setScopeHidden((hidden) => {
-      const next = !hidden;
-      localStorage.setItem(HIDDEN_KEY, next ? '1' : '0');
-      return next;
-    });
-  }
-
-  function openSettings(kind: WidgetKind) {
+  function openSettings(item: WidgetItem) {
     setEpicQuery('');
-    if (settingsKind === kind) {
-      setSettingsKind(null);
+    setEpicOpen(false);
+    setSortOpen(false);
+    setTitleError('');
+    setEpicShown(EPIC_PAGE);
+    if (settingsId === item.id) {
+      setSettingsId(null);
       return;
     }
-    setDraft(prefs[kind]);
-    setSettingsKind(kind);
+    setDraft({
+      ...item.prefs,
+      title: widgetTitle(item.kind, item.prefs),
+      statusTypes: item.prefs.statusTypes.length ? item.prefs.statusTypes : [...OPEN_STATUSES],
+    });
+    setSettingsId(item.id);
   }
 
   useEffect(() => {
     const currentItems: EpicRef[] = [...props.issues];
-    if (!settingsKind) {
+    if (!settingsId) {
       setBoardEpics(epicsCurrentBoardFirst(currentItems, epicKeysOf(currentItems)));
       return;
     }
@@ -434,332 +763,471 @@ export function BoardWidgets(props: {
     const boards = (props.boards || []).filter((board) => board.enabled && board.id > 0);
     setBoardEpics(epicsCurrentBoardFirst(currentItems, epicKeysOf(currentItems)));
     void (async () => {
-      const items: EpicRef[] = [...props.issues];
+      const next: EpicRef[] = [...props.issues];
       for (const board of boards) {
         const matrix = await window.api.getLastBoard(board.id);
         if (cancelled) return;
         if (!matrix) continue;
         const refs = matrixEpicRefs(matrix);
-        items.push(...refs);
+        next.push(...refs);
         if (props.activeBoardId != null && board.id === props.activeBoardId) currentItems.push(...refs);
       }
-      if (!cancelled) setBoardEpics(epicsCurrentBoardFirst(items, epicKeysOf(currentItems)));
+      if (!cancelled) setBoardEpics(epicsCurrentBoardFirst(next, epicKeysOf(currentItems)));
     })();
     return () => {
       cancelled = true;
     };
-  }, [settingsKind, props.issues, props.boards, props.activeBoardId]);
+  }, [settingsId, props.issues, props.boards, props.activeBoardId]);
 
   function applySettings() {
-    if (!settingsKind) return;
-    const next = {
-      ...prefs,
-      [settingsKind]: {
-        ...draft,
-        title: draft.title.trim().slice(0, 40),
-        limit: Math.max(1, Math.min(50, Math.round(draft.limit) || 10)),
-      },
+    if (!settingsItem) return;
+    const title = draft.title.trim();
+    if (title.length < TITLE_MIN) {
+      setTitleError('Заголовок от 5 символов');
+      return;
+    }
+    const prefs: WidgetPrefs = {
+      ...draft,
+      title: title.slice(0, TITLE_MAX),
+      limit: Math.max(1, Math.min(50, Math.round(draft.limit) || 10)),
+      sorts: draft.sorts.length ? draft.sorts : defaultSorts(),
+      statusTypes: draft.statusTypes.length ? draft.statusTypes : [...OPEN_STATUSES],
     };
-    if (!next[settingsKind].sorts.length) next[settingsKind].sorts = ['deadline', 'priority'];
-    setPrefs(next);
-    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
-    setSettingsKind(null);
+    patchItems((prev) => prev.map((item) => (item.id === settingsItem.id ? { ...item, prefs } : item)));
+    setSettingsId(null);
     setEpicQuery('');
+    setTitleError('');
+  }
+
+  function addWidget() {
+    const id = `custom-${Date.now()}`;
+    const item: WidgetItem = { id, kind: 'custom', hidden: false, prefs: defaultPrefs('custom') };
+    commit({ ...store, items: [...store.items, item], wideId: store.wideId || id });
+    setEditing(true);
+  }
+
+  const panelStyle = props.fill ? undefined : { height: props.height ?? WIDGET_PANEL_DEFAULT_PX };
+
+  function renderHeader(item: WidgetItem, compact: boolean) {
+    const settingsOpen = settingsId === item.id;
+    const prefs = settingsOpen ? draft : item.prefs;
+    const rows = collectWidgetIssues(props.issues, item.kind, props.columnOf, prefs);
+    const color = prefs.color;
+    const title = widgetTitle(item.kind, prefs);
+    const headerBg = hexTint(color, 0.16);
+    const headerText = darkenHex(color, 0.45);
+    const iconBtn = 'inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/50';
+    return (
+      <header
+        className={`flex min-h-7 shrink-0 items-center gap-1 px-2 py-0.5 text-sm font-semibold ${compact ? '' : 'border-b'}`}
+        style={{ background: headerBg, borderColor: hexTint(color, 0.35), color: headerText }}
+      >
+        <span className="min-w-0 truncate">{title}</span>
+        <span className="shrink-0 tabular-nums">· {rows.length}</span>
+        {editing && !compact && (
+          <span className="flex shrink-0 items-center gap-0.5" style={{ color }}>
+            <button type="button" title="Левее" className={iconBtn} onClick={() => move(item.id, -1)}>
+              <ArrowLeftIcon className="h-3 w-3" />
+            </button>
+            <button type="button" title="Правее" className={iconBtn} onClick={() => move(item.id, 1)}>
+              <ArrowRightIcon className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              title={item.hidden ? 'Показать виджет' : 'Скрыть виджет'}
+              className={iconBtn}
+              onClick={() =>
+                patchItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, hidden: !entry.hidden } : entry)))
+              }
+            >
+              {item.hidden ? <EyeIcon className="h-3 w-3" /> : <EyeOffIcon className="h-3 w-3" />}
+            </button>
+            {item.kind === 'custom' && (
+              <button
+                type="button"
+                title="Удалить виджет"
+                className={iconBtn}
+                onClick={() => {
+                  patchItems((prev) => prev.filter((entry) => entry.id !== item.id));
+                  if (settingsId === item.id) setSettingsId(null);
+                }}
+              >
+                <XIcon className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+        )}
+        <button
+          type="button"
+          title="Настройки виджета"
+          aria-pressed={settingsOpen}
+          className={`ml-auto ${iconBtn} ${settingsOpen ? 'bg-white/60' : ''}`}
+          style={{ color }}
+          onClick={(event) => {
+            event.stopPropagation();
+            openSettings(item);
+          }}
+        >
+          <GearIcon className="h-3.5 w-3.5" />
+        </button>
+      </header>
+    );
+  }
+
+  function renderBody(item: WidgetItem) {
+    const rows = collectWidgetIssues(props.issues, item.kind, props.columnOf, settingsId === item.id ? draft : item.prefs);
+    if (settingsId === item.id) {
+      return (
+        <div className="grid min-h-0 flex-1 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto px-2 py-1 text-[11px] text-slate-700">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <ColorField size="xs" value={draft.color} onChange={(hex) => setDraft((prev) => ({ ...prev, color: hex }))} />
+              <input
+                type="text"
+                className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
+                style={{ maxWidth: '30ch' }}
+                maxLength={TITLE_MAX}
+                placeholder="Заголовок"
+                value={draft.title}
+                onChange={(event) => {
+                  setTitleError('');
+                  setDraft((prev) => ({ ...prev, title: event.target.value }));
+                }}
+              />
+              <input
+                type="number"
+                min={1}
+                max={50}
+                className="h-6 w-12 shrink-0 rounded border border-slate-200 px-1"
+                value={draft.limit}
+                onChange={(event) => setDraft((prev) => ({ ...prev, limit: Number(event.target.value) }))}
+              />
+            </div>
+            {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
+            <StepSlider
+              left="Блокер"
+              right="Не важно"
+              steps={PRIORITY_STEPS}
+              value={draft.priorityStep}
+              onChange={(priorityStep) => setDraft((prev) => ({ ...prev, priorityStep }))}
+            />
+            <StepSlider
+              left="Прошёл"
+              right="Не важно"
+              steps={DEADLINE_STEPS}
+              value={draft.deadlineStep}
+              onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
+            />
+            <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+              {STATUS_TYPES.map((entry) => (
+                <label key={entry.key} className="inline-flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={draft.statusTypes.includes(entry.key)}
+                    onChange={() => setDraft((prev) => ({ ...prev, statusTypes: toggleValue(prev.statusTypes, entry.key) }))}
+                  />
+                  {entry.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <input
+              ref={epicInputRef}
+              type="text"
+              className="h-6 w-full rounded border border-slate-200 px-1.5"
+              style={{ maxWidth: '30ch' }}
+              maxLength={TITLE_MAX}
+              placeholder="Эпик"
+              value={epicQuery}
+              onFocus={() => {
+                setEpicOpen(true);
+                setEpicShown(EPIC_PAGE);
+              }}
+              onChange={(event) => {
+                setEpicQuery(event.target.value);
+                setEpicOpen(true);
+                setEpicShown(EPIC_PAGE);
+              }}
+            />
+            <DropMenu
+              open={epicOpen}
+              anchor={epicInputRef.current}
+              onClose={() => setEpicOpen(false)}
+              onScrollEnd={() => setEpicShown((count) => count + EPIC_PAGE)}
+            >
+              {shownEpics.length === 0 ? (
+                <div className="px-2 py-1 text-xs text-slate-400">Нет эпиков</div>
+              ) : (
+                shownEpics.map((epic) => (
+                  <button
+                    key={epic.key}
+                    type="button"
+                    className="flex w-full min-w-0 items-baseline gap-1 px-2 py-1 text-left text-xs hover:bg-slate-50"
+                    onClick={() => {
+                      setDraft((prev) => ({ ...prev, epics: prev.epics.includes(epic.key) ? prev.epics : [...prev.epics, epic.key] }));
+                      setEpicQuery('');
+                      setEpicShown(EPIC_PAGE);
+                    }}
+                  >
+                    <span className="shrink-0 font-medium">{epic.key}</span>
+                    {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
+                  </button>
+                ))
+              )}
+            </DropMenu>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {draft.epics.map((key) => {
+                const epic = boardEpics.find((item) => item.key === key);
+                const display = epic?.display || '';
+                return (
+                  <InstantTip key={key} text={display ? `${key}: ${display}` : key} className="inline-flex">
+                    <span className="inline-flex h-5 max-w-full items-center gap-0.5 rounded border border-sky-300 bg-sky-50 pl-1.5 pr-0.5 text-[10px] text-sky-900">
+                      <span className="min-w-0 truncate">{epicBadgeText(key, display)}</span>
+                      <button
+                        type="button"
+                        className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-sky-100"
+                        onClick={() => setDraft((prev) => ({ ...prev, epics: prev.epics.filter((item) => item !== key) }))}
+                      >
+                        <XIcon className="h-3 w-3" />
+                      </button>
+                    </span>
+                  </InstantTip>
+                );
+              })}
+              {draft.epics.length > 1 && (
+                <button
+                  type="button"
+                  className="h-5 px-1 text-[10px] text-slate-500 hover:underline"
+                  onClick={() => setDraft((prev) => ({ ...prev, epics: [] }))}
+                >
+                  Сбросить
+                </button>
+              )}
+            </div>
+            <button
+              ref={sortInputRef}
+              type="button"
+              className="mt-2 flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
+              style={{ maxWidth: '30ch' }}
+              onClick={() => setSortOpen((open) => !open)}
+            >
+              Сортировка
+            </button>
+            <DropMenu open={sortOpen} anchor={sortInputRef.current} onClose={() => setSortOpen(false)}>
+              {SORTS.filter((entry) => !draft.sorts.some((sort) => sort.key === entry.key)).map((entry) => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  className="flex w-full px-2 py-1 text-left text-xs hover:bg-slate-50"
+                  onClick={() => {
+                    setDraft((prev) => ({ ...prev, sorts: [...prev.sorts, { key: entry.key, dir: 'asc' }] }));
+                    setSortOpen(false);
+                  }}
+                >
+                  {entry.label}
+                </button>
+              ))}
+              {SORTS.every((entry) => draft.sorts.some((sort) => sort.key === entry.key)) && (
+                <div className="px-2 py-1 text-xs text-slate-400">Все поля уже в сортировке</div>
+              )}
+            </DropMenu>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {draft.sorts.map((sort, sortIndex) => (
+                <span
+                  key={sort.key}
+                  draggable
+                  onDragStart={() => {
+                    dragSort.current = sort.key;
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={() => {
+                    const from = dragSort.current;
+                    dragSort.current = null;
+                    if (!from || from === sort.key) return;
+                    setDraft((prev) => {
+                      const next = prev.sorts.slice();
+                      const fromIndex = next.findIndex((item) => item.key === from);
+                      const toIndex = next.findIndex((item) => item.key === sort.key);
+                      if (fromIndex < 0 || toIndex < 0) return prev;
+                      const [moved] = next.splice(fromIndex, 1);
+                      next.splice(toIndex, 0, moved);
+                      return { ...prev, sorts: next };
+                    });
+                  }}
+                  className="inline-flex h-5 cursor-grab items-center gap-0.5 rounded border border-slate-300 bg-white pl-1 pr-0.5 text-[10px] text-slate-700"
+                >
+                  <span className="tabular-nums text-slate-400">{sortIndex + 1}</span>
+                  <span>{SORTS.find((entry) => entry.key === sort.key)?.label}</span>
+                  <button
+                    type="button"
+                    title={sort.dir === 'asc' ? 'По возрастанию' : 'По убыванию'}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        sorts: prev.sorts.map((item) =>
+                          item.key === sort.key ? { ...item, dir: item.dir === 'asc' ? 'desc' : 'asc' } : item,
+                        ),
+                      }))
+                    }
+                  >
+                    {sort.dir === 'asc' ? <ChevronDownIcon className="h-3 w-3" /> : <ChevronUpIcon className="h-3 w-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-slate-100"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        sorts: prev.sorts.length <= 1 ? prev.sorts : prev.sorts.filter((item) => item.key !== sort.key),
+                      }))
+                    }
+                  >
+                    <XIcon className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="col-span-2">
+            <button type="button" className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800" onClick={applySettings}>
+              Применить
+            </button>
+          </div>
+        </div>
+      );
+    }
+    if (rows.length === 0) {
+      return <div className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-slate-400">Чисто</div>;
+    }
+    return (
+      <ul className="min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
+        {rows.slice(0, item.prefs.limit).map((issue) => (
+          <li key={issue.key} className="flex flex-col py-0.5 text-[12px]">
+            <div className="flex h-5 items-center gap-1">
+              <InstantTip text={issue.statusTitle || issue.statusDisplay || issue.statusKey} className="inline-flex h-3 w-1 shrink-0">
+                <span className="h-full w-full rounded-sm" style={{ background: issue.statusColor || '#94a3b8' }} />
+              </InstantTip>
+              <a
+                href={issue.url}
+                className="shrink-0 font-medium text-sky-700 hover:underline"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void window.api.openExternal(issue.url);
+                }}
+              >
+                {issue.key}
+              </a>
+              <InstantTip text={issue.summary} className="min-w-0 flex-1 cursor-default">
+                <span className="block cursor-default truncate text-slate-700">{issue.summary}</span>
+              </InstantTip>
+              <button
+                type="button"
+                title="Выбрать задачу"
+                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                onClick={() => props.onPick(issue)}
+              >
+                <CrosshairIcon className="h-3 w-3" />
+              </button>
+            </div>
+            <WidgetMeta issue={issue} kind={item.kind} />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  function renderCard(item: WidgetItem, className: string) {
+    const settingsOpen = settingsId === item.id;
+    const color = settingsOpen ? draft.color : item.prefs.color;
+    return (
+      <section
+        key={item.id}
+        className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
+          item.hidden ? 'border-dashed opacity-60' : ''
+        }`}
+        style={{ borderColor: color }}
+      >
+        {renderHeader(item, false)}
+        {renderBody(item)}
+      </section>
+    );
   }
 
   return (
     <div
-      className={`flex w-full min-w-0 flex-col border-t border-slate-200 bg-slate-50 ${
-        props.fill ? 'min-h-0 flex-1' : 'h-[320px] shrink-0'
-      }`}
+      className={`flex w-full min-w-0 flex-col border-t border-slate-200 bg-slate-50 ${props.fill ? 'min-h-0 flex-1' : 'shrink-0'}`}
+      style={panelStyle}
     >
-      <div className="flex h-6 shrink-0 items-center justify-end px-2">
+      <div className="flex h-6 shrink-0 items-center justify-end gap-1 px-2">
+        {editing && (
+          <button
+            type="button"
+            className="h-5 rounded px-1.5 text-[11px] text-slate-600 hover:bg-slate-200"
+            onClick={addWidget}
+          >
+            Добавить виджет
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={store.wide}
+          className={`h-5 rounded px-1.5 text-[11px] ${store.wide ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'}`}
+          onClick={() => commit({ ...store, wide: !store.wide, wideId: store.wideId || visible[0]?.id || null })}
+        >
+          {store.wide ? 'Сетка' : 'Широкий'}
+        </button>
         <button
           type="button"
           aria-pressed={editing}
           className={`h-5 rounded px-1.5 text-[11px] ${editing ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'}`}
-          onClick={() => setEditing((on) => !on)}
+          onClick={() => {
+            setEditing((on) => !on);
+            setSettingsId(null);
+          }}
         >
           {editing ? 'Готово' : 'Править виджеты'}
         </button>
       </div>
-      <div
-        className={`min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5 ${
-          props.fill && !settingsKind ? 'grid grid-cols-6 grid-rows-2' : 'flex'
-        }`}
-      >
-        {shown.map((kind, index) => {
-          const rows = collectWidgetIssues(props.issues, kind, props.columnOf, prefs[kind]);
-          const hidden = kind === 'scope' && scopeHidden;
-          const settingsOpen = settingsKind === kind;
-          const color = settingsOpen ? draft.color : prefs[kind].color;
-          const title = widgetTitle(kind, settingsOpen ? draft : prefs[kind]);
-          const headerBg = hexTint(color, 0.16);
-          const headerText = darkenHex(color, 0.45);
-          return (
-            <section
-              key={kind}
-              className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${
-                props.fill && !settingsKind ? fillSlot(visible.length, index) : 'flex-1'
-              } ${hidden ? 'border-dashed opacity-60' : ''}`}
-              style={{ borderColor: color }}
-            >
-              <header
-                className="flex min-h-7 shrink-0 items-center gap-1 border-b px-2 py-0.5 text-sm font-semibold"
-                style={{ background: headerBg, borderColor: hexTint(color, 0.35), color: headerText }}
-              >
-                <span className="min-w-0 truncate">{title}</span>
-                <span className="shrink-0 tabular-nums" style={{ color: hexTint(headerText, 0.7) }}>{rows.length}</span>
-                {editing && (
-                  <span className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      title="Левее"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
-                      onClick={() => move(kind, -1)}
-                    >
-                      <ArrowLeftIcon className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Правее"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
-                      onClick={() => move(kind, 1)}
-                    >
-                      <ArrowRightIcon className="h-3 w-3" />
-                    </button>
-                    {kind === 'scope' && (
-                      <button
-                        type="button"
-                        title={scopeHidden ? 'Показать виджет' : 'Скрыть виджет'}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-slate-100"
-                        onClick={toggleScopeHidden}
-                      >
-                        <EyeOffIcon className="h-3 w-3" />
-                      </button>
-                    )}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  title="Настройки виджета"
-                  aria-pressed={settingsOpen}
-                  className={`ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded ${
-                    settingsOpen ? 'bg-slate-200 text-slate-800' : 'text-slate-500 hover:bg-slate-100'
-                  }`}
-                  onClick={() => openSettings(kind)}
+      {wide && wideItem ? (
+        <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5">
+          <div className="flex w-[20%] min-w-0 shrink-0 flex-col gap-1 overflow-y-auto">
+            {visible.map((item) => {
+              const color = item.prefs.color;
+              const selected = item.id === wideItem.id;
+              return (
+                <div
+                  key={item.id}
+                  className={`cursor-pointer overflow-hidden rounded border text-left ${selected ? 'shadow-[0_1px_4px_rgba(15,23,42,0.16)]' : 'opacity-80'}`}
+                  style={{ borderColor: color }}
+                  onClick={() => commit({ ...store, wideId: item.id })}
                 >
-                  <GearIcon className="h-3.5 w-3.5" />
-                </button>
-              </header>
-              {settingsOpen ? (
-                <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2 py-1 text-[11px] text-slate-700">
-                  <label className="flex items-center gap-1">
-                    <span className="shrink-0 font-medium text-slate-500">Заголовок</span>
-                    <input
-                      type="text"
-                      className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
-                      maxLength={40}
-                      placeholder={TITLES[kind]}
-                      value={draft.title}
-                      onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
-                    />
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <span className="font-medium text-slate-500">Оттенок</span>
-                    <input
-                      type="color"
-                      className="h-5 w-8 cursor-pointer rounded border border-slate-200 bg-white p-0"
-                      value={draft.color}
-                      onChange={(event) => setDraft((prev) => ({ ...prev, color: event.target.value }))}
-                    />
-                  </label>
-                  <div>
-                    <div className="font-medium text-slate-500">Эпик</div>
-                    <input
-                      type="search"
-                      className="mt-0.5 h-6 w-full max-w-md rounded border border-slate-200 px-1.5"
-                      placeholder="номер или название"
-                      value={epicQuery}
-                      onChange={(event) => setEpicQuery(event.target.value)}
-                    />
-                    <div className="mt-0.5 flex max-h-36 flex-col gap-0.5 overflow-y-auto">
-                      {shownEpics.map((epic) => (
-                        <label key={epic.key} className="flex min-w-0 items-center gap-1">
-                          <input
-                            type="checkbox"
-                            checked={draft.epics.includes(epic.key)}
-                            onChange={() => setDraft((prev) => ({ ...prev, epics: toggleValue(prev.epics, epic.key) }))}
-                          />
-                          <span className="shrink-0 font-medium">{epic.key}</span>
-                          {epic.display ? <span className="min-w-0 truncate">{epic.display}</span> : null}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="font-medium text-slate-500">Приоритет</div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
-                      {priorities.map((priority) => (
-                        <label key={priority.key} className="inline-flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            checked={draft.priorities.includes(priority.key)}
-                            onChange={() =>
-                              setDraft((prev) => ({ ...prev, priorities: toggleValue(prev.priorities, priority.key) }))
-                            }
-                          />
-                          {priority.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="font-medium text-slate-500">Срок</div>
-                    <div className="mt-0.5 flex flex-col gap-0.5">
-                      {DEADLINES.map((item) => (
-                        <label key={item.key} className="flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            checked={draft.deadlines.includes(item.key)}
-                            onChange={() => setDraft((prev) => ({ ...prev, deadlines: toggleValue(prev.deadlines, item.key) }))}
-                          />
-                          <span className="h-2 w-2 rounded-full" style={{ background: item.color }} aria-hidden />
-                          {item.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="font-medium text-slate-500">Тип статуса</div>
-                    <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
-                      {STATUS_TYPES.map((item) => (
-                        <label key={item.key} className="inline-flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            checked={draft.statusTypes.includes(item.key)}
-                            onChange={() =>
-                              setDraft((prev) => ({ ...prev, statusTypes: toggleValue(prev.statusTypes, item.key) }))
-                            }
-                          />
-                          {item.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-1">
-                    <span className="font-medium text-slate-500">Задач</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={50}
-                      className="h-5 w-12 rounded border border-slate-200 px-1"
-                      value={draft.limit}
-                      onChange={(event) => setDraft((prev) => ({ ...prev, limit: Number(event.target.value) }))}
-                    />
-                  </label>
-                  <div>
-                    <div className="font-medium text-slate-500">Сортировка</div>
-                    <div className="mt-0.5 flex flex-col gap-0.5">
-                      {draft.sorts.map((sort, sortIndex) => (
-                        <div key={sort} className="flex items-center gap-1">
-                          <span className="w-3 tabular-nums text-slate-400">{sortIndex + 1}</span>
-                          <span className="min-w-0 flex-1">{SORTS.find((item) => item.key === sort)?.label}</span>
-                          <button
-                            type="button"
-                            className="h-4 px-1 text-slate-500 hover:bg-slate-100"
-                            onClick={() =>
-                              setDraft((prev) => {
-                                if (sortIndex === 0) return prev;
-                                const next = prev.sorts.slice();
-                                [next[sortIndex - 1], next[sortIndex]] = [next[sortIndex], next[sortIndex - 1]];
-                                return { ...prev, sorts: next };
-                              })
-                            }
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            className="h-4 px-1 text-slate-500 hover:bg-slate-100"
-                            onClick={() =>
-                              setDraft((prev) => {
-                                if (prev.sorts.length <= 1) return prev;
-                                return { ...prev, sorts: prev.sorts.filter((item) => item !== sort) };
-                              })
-                            }
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                      {SORTS.filter((item) => !draft.sorts.includes(item.key)).map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          className="text-left text-sky-700 hover:underline"
-                          onClick={() => setDraft((prev) => ({ ...prev, sorts: [...prev.sorts, item.key] }))}
-                        >
-                          + {item.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
-                    onClick={applySettings}
-                  >
-                    Применить
-                  </button>
+                  {renderHeader(item, true)}
                 </div>
-              ) : rows.length === 0 ? (
-                <div className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-slate-400">Чисто</div>
-              ) : (
-                <ul className="min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
-                  {rows.slice(0, prefs[kind].limit).map((issue) => (
-                    <li key={issue.key} className="flex flex-col py-0.5 text-[12px]">
-                      <div className="flex h-5 items-center gap-1">
-                        <InstantTip
-                          text={issue.statusTitle || issue.statusDisplay || issue.statusKey}
-                          className="inline-flex h-3 w-1 shrink-0"
-                        >
-                          <span
-                            className="h-full w-full rounded-sm"
-                            style={{ background: issue.statusColor || '#94a3b8' }}
-                          />
-                        </InstantTip>
-                        <a
-                          href={issue.url}
-                          className="shrink-0 font-medium text-sky-700 hover:underline"
-                          onClick={(event) => {
-                            event.preventDefault();
-                            void window.api.openExternal(issue.url);
-                          }}
-                        >
-                          {issue.key}
-                        </a>
-                        <InstantTip text={issue.summary} className="min-w-0 flex-1 cursor-default">
-                          <span className="block cursor-default truncate text-slate-700">{issue.summary}</span>
-                        </InstantTip>
-                        <button
-                          type="button"
-                          title="Выбрать задачу"
-                          className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                          onClick={() => props.onPick(issue)}
-                        >
-                          <CrosshairIcon className="h-3 w-3" />
-                        </button>
-                      </div>
-                      <WidgetMeta issue={issue} kind={kind} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
+          {renderCard(wideItem, 'min-h-0 flex-1')}
+        </div>
+      ) : (
+        <div
+          className={`min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5 ${
+            props.fill && !settingsItem ? 'grid grid-cols-6 grid-rows-2' : 'flex'
+          }`}
+        >
+          {shown.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center text-[12px] text-slate-400">Нет виджетов</div>
+          ) : (
+            shown.map((item, index) =>
+              renderCard(
+                item,
+                props.fill && !settingsItem ? fillSlot(visible.length, index) : settingsItem ? 'flex-1' : 'flex-1',
+              ),
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }
