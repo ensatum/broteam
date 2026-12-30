@@ -893,8 +893,9 @@ export default function BoardPage(props: Props) {
   const [tableFraction, setTableFraction] = useState(() => loadBoardLayout().tableFraction);
   const [tablePref, setTablePref] = useState<TablePref>(loadTableMode);
   const [tableShown, setTableShown] = useState(loadTableShown);
-  const listOnRight = issuesOpen && (tableShown || widgetsOpen) && !draftsOpen;
-  const listInCenter = issuesOpen && !tableShown && !widgetsOpen && !draftsOpen;
+  const widgetsShown = widgetsOpen && !reorderMode;
+  const listOnRight = issuesOpen && (tableShown || widgetsShown) && !draftsOpen;
+  const listInCenter = issuesOpen && !tableShown && !widgetsShown && !draftsOpen;
   const [holdHidden, setHoldHidden] = useState(false);
   const [dropColKey, setDropColKey] = useState<string | null>(null);
   const [dropDevId, setDropDevId] = useState<number | null>(null);
@@ -1951,7 +1952,7 @@ export default function BoardPage(props: Props) {
     if (!tableShown && !issuesOpen) setFiltersOpen(false);
   }, [tableShown, issuesOpen]);
   useEffect(() => {
-    if (!matrix || !tableShown || !widgetsOpen || tableViewport.h <= 0) return;
+    if (!matrix || !tableShown || !widgetsShown || tableViewport.h <= 0) return;
     const rows = matrix.developers.length + 1;
     const compactNeed = tableHeight(rows, COMPACT_HEADER_PX * (showGroupRow ? 2 : 1), COMPACT_ROW_PX);
     const room = tableViewport.h + widgetPanelH;
@@ -1960,7 +1961,7 @@ export default function BoardPage(props: Props) {
     if (next === widgetPanelH) return;
     setWidgetPanelH(next);
     saveWidgetHeight(next);
-  }, [matrix, tableShown, widgetsOpen, tableViewport.h, widgetPanelH, showGroupRow]);
+  }, [matrix, tableShown, widgetsShown, tableViewport.h, widgetPanelH, showGroupRow]);
   const sprintCounts = sourceMatrix?.sprintCounts || [];
   const reviewerCounts = sourceMatrix?.reviewerCounts || [];
   const qaCounts = sourceMatrix?.qaCounts || [];
@@ -3441,7 +3442,7 @@ export default function BoardPage(props: Props) {
     draftsOpen,
     tableShown,
     panelFloor,
-    widgetsOpen,
+    widgetsOpen: widgetsShown,
     widgetPanelH,
   };
   const slotHeight =
@@ -3449,7 +3450,7 @@ export default function BoardPage(props: Props) {
       ? 0
       : tableViewport.h > 0
         ? tableViewport.h
-        : Math.max(0, centerBox.h - 32 - (widgetsOpen && tableShown ? widgetPanelH + WIDGET_SPLIT_PX : 0));
+        : Math.max(0, centerBox.h - 32 - (widgetsShown && tableShown ? widgetPanelH + WIDGET_SPLIT_PX : 0));
   const tableMode = resolveTableMode({
     width: centerBox.w,
     height: slotHeight,
@@ -3507,7 +3508,7 @@ export default function BoardPage(props: Props) {
     modeExpect.current = mode;
     sizeSide.current = null;
     draggedTable.current = true;
-    if (widgetsOpen && tableShown && tableViewport.h > 0) {
+    if (widgetsShown && tableShown && tableViewport.h > 0) {
       const room = tableViewport.h + widgetPanelH;
       const next = Math.min(
         Math.max(WIDGET_PANEL_MIN_PX, room - compactH - WIDGET_SPLIT_PX),
@@ -4109,26 +4110,6 @@ export default function BoardPage(props: Props) {
             }`}
           >
             <RailButton
-              title={tableShown ? 'Скрыть таблицу' : 'Показать таблицу'}
-              pressed={tableShown}
-              onClick={() => {
-                setTableShown((on) => {
-                  const next = !on;
-                  saveTableShown(next);
-                  return next;
-                });
-              }}
-            >
-              <FeatherGridIcon />
-            </RailButton>
-            <RailButton
-              title={widgetsOpen ? 'Скрыть виджеты' : 'Показать виджеты'}
-              pressed={widgetsOpen}
-              onClick={() => setWidgetsOpen((open) => !open)}
-            >
-              <ActivityIcon className="h-4 w-4" />
-            </RailButton>
-            <RailButton
               title="Фильтры"
               pressed={filtersOpen}
               onClick={() => {
@@ -4148,6 +4129,28 @@ export default function BoardPage(props: Props) {
                 </span>
               )}
             </RailButton>
+            <div className="mt-auto flex flex-col items-center gap-1.5">
+              <RailButton
+                title={tableShown ? 'Скрыть таблицу' : 'Показать таблицу'}
+                pressed={tableShown}
+                onClick={() => {
+                  setTableShown((on) => {
+                    const next = !on;
+                    saveTableShown(next);
+                    return next;
+                  });
+                }}
+              >
+                <FeatherGridIcon />
+              </RailButton>
+              <RailButton
+                title={widgetsOpen ? 'Скрыть виджеты' : 'Показать виджеты'}
+                pressed={widgetsOpen}
+                onClick={() => setWidgetsOpen((open) => !open)}
+              >
+                <ActivityIcon className="h-4 w-4" />
+              </RailButton>
+            </div>
           </div>
         {filtersOpen && (
           <aside
@@ -4561,7 +4564,7 @@ export default function BoardPage(props: Props) {
                   {boardTotals.total}
                 </button>
               </InstantTip>
-              <InstantTip text="Меню таблицы">
+              <InstantTip text="Меню таблицы" className="inline-flex h-5 items-center">
                 <button
                   ref={tableMenuRef}
                   type="button"
@@ -4615,7 +4618,7 @@ export default function BoardPage(props: Props) {
             </div>
           )}
           {paintStage === 'rails' || tableMode === 'hidden' ? (
-            widgetsOpen && paintStage !== 'rails' ? null : paintStage !== 'rails' && refreshOnThisBoard ? (
+            widgetsShown && paintStage !== 'rails' ? null : paintStage !== 'rails' && refreshOnThisBoard ? (
               <div className="relative min-h-0 flex-1">{refreshVeil}</div>
             ) : (
               <div className="min-h-0 flex-1 bg-white" />
@@ -5501,13 +5504,13 @@ export default function BoardPage(props: Props) {
           </div>
           </div>
           )}
-          {tableShown && widgetsOpen && tableMode !== 'hidden' && paintStage !== 'rails' && (
+          {tableShown && widgetsShown && tableMode !== 'hidden' && paintStage !== 'rails' && (
             <div
               className="h-1.5 shrink-0 cursor-row-resize border-y border-slate-200 bg-slate-100 hover:bg-slate-200"
               onMouseDown={startSplitResize}
             />
           )}
-          {widgetsOpen && paintStage !== 'rails' && matrix && (
+          {widgetsShown && paintStage !== 'rails' && matrix && (
             <BoardWidgets
               boards={props.boards}
               activeBoardId={props.activeBoardId}
