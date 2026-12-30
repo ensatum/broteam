@@ -1,4 +1,4 @@
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import {
   assertBinary,
@@ -7,7 +7,19 @@ import {
   nativeModulePath,
 } from './ensure-native.mjs';
 
+function resourcesDir(context) {
+  if (context.electronPlatformName === 'darwin') {
+    return path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources');
+  }
+  return path.join(context.appOutDir, 'resources');
+}
+
 export async function afterPack(context) {
+  const packFile = process.env.BOARD_PACK_FILE;
+  if (packFile) {
+    if (!existsSync(packFile)) throw new Error(`Нет пакета досок: ${packFile}`);
+    copyFileSync(packFile, path.join(resourcesDir(context), 'board-pack.bin'));
+  }
   const platform = context.electronPlatformName;
   const nodes = listNodeFiles(context.appOutDir);
   const sqlite = nodes.filter((file) => file.endsWith(`${path.sep}better_sqlite3.node`));

@@ -1,10 +1,36 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'os';
 import path from 'node:path';
 import { assertBinary, listNodeFiles } from './ensure-native.mjs';
 
 const APPIMAGE_EXTRACT = ['--appimage-extract'];
+
+function hasBoardPack(root) {
+  const stack = [root];
+  while (stack.length) {
+    const current = stack.pop();
+    let names;
+    try {
+      names = readdirSync(current);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const file = path.join(current, name);
+      let st;
+      try {
+        st = lstatSync(file);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) stack.push(file);
+      else if (name === 'board-pack.bin') return true;
+    }
+  }
+  return false;
+}
 
 function assertTree(root, platform, arch) {
   const nodes = listNodeFiles(root);
@@ -13,6 +39,9 @@ function assertTree(root, platform, arch) {
     throw new Error(`В пакете нет better_sqlite3.node (${root})`);
   }
   for (const file of nodes) assertBinary(file, platform, arch);
+  if (process.env.BOARD_PACK_FILE && !hasBoardPack(root)) {
+    throw new Error(`В пакете нет board-pack.bin (${root})`);
+  }
 }
 
 function withTemp(run) {

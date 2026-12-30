@@ -29,6 +29,9 @@ import { revealContentFade, setApiCount, startContentFade } from './contentFade'
 import { sessionLog } from './sessionLog';
 import { describeMatrix } from '@shared/matrixShape';
 import { StoryPointPaletteProvider } from './storyPointPalette';
+import { BoardSetupModal } from './components/BoardSetupModal';
+import { applyStatusTemplate, boardsHaveTemplate, isAgreeText, keepBoardTemplates, looksLikePackKey } from './boardSetup';
+import { emptyBoardLibrary, type BoardLibrary } from '@shared/boardLibrary';
 
 const BoardPage = lazy(() => import('./pages/BoardPage'));
 const MetricsPage = lazy(() => import('./pages/MetricsPage'));
@@ -78,6 +81,10 @@ export default function App() {
   const [refreshingBoardId, setRefreshingBoardId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupError, setSetupError] = useState('');
+  const [setupLibrary, setSetupLibrary] = useState<BoardLibrary>(emptyBoardLibrary);
   const [bootDone, setBootDone] = useState(false);
   const [apiRequests, setApiRequests] = useState(0);
   const [trayCue, setTrayCue] = useState<{ tick: number; boardId: number | null; bell: boolean }>({
@@ -109,6 +116,7 @@ export default function App() {
     settingsLeave.current = guard;
   }, []);
   const refreshLock = useRef(false);
+  const setupHold = useRef(false);
 
   const loadSettings = useCallback(async () => {
     const [conn, boardCfg, devs, cols, savedGroups, savedBoards, activeId, last] = await Promise.all([
@@ -135,6 +143,12 @@ export default function App() {
     if (!conn.token) {
       setSettingsSection('integrations');
       setTab('settings');
+    }
+    const [setupDone, library] = await Promise.all([window.api.getBoardSetupDone(), window.api.getBoardLibrary()]);
+    setSetupLibrary(library);
+    if (!setupDone && savedBoards.length > 0) {
+      if (boardsHaveTemplate(savedBoards)) await window.api.finishBoardSetup();
+      else if (!setupHold.current) setSetupOpen(true);
     }
   }, []);
 
@@ -740,6 +754,55 @@ export default function App() {
         )}
         </Suspense>
       </main>
+      {setupOpen ? (
+        <BoardSetupModal
+          boards={boards}
+          configured={columns.length > 0}
+          busy={setupBusy}
+          error={setupError}
+          onContinue={(value) => {
+            void (async () => {
+              setSetupBusy(true);
+              setSetupError('');
+              try {
+                if (isAgreeText(value)) {
+                  await applyStatusTemplate(boards, columns, setupLibrary);
+                  await loadSettings();
+                  setSetupOpen(false);
+                  return;
+                }
+                const secret = value.trim();
+                if (looksLikePackKey(secret) && (await window.api.applyBoardPack(secret))) {
+                  await loadSettings();
+                  setSetupOpen(false);
+                  return;
+                }
+                setupHold.current = true;
+                setSetupOpen(false);
+              } catch (e) {
+                setSetupError(e instanceof Error ? e.message : String(e));
+              } finally {
+                setSetupBusy(false);
+              }
+            })();
+          }}
+          onRefuse={() => {
+            void (async () => {
+              setSetupBusy(true);
+              setSetupError('');
+              try {
+                await keepBoardTemplates(boards, columns, groups, setupLibrary);
+                await loadSettings();
+                setSetupOpen(false);
+              } catch (e) {
+                setSetupError(e instanceof Error ? e.message : String(e));
+              } finally {
+                setSetupBusy(false);
+              }
+            })();
+          }}
+        />
+      ) : null}
       <footer className="grid h-6 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-t border-slate-200 bg-slate-50 px-3 text-[11px] tabular-nums text-slate-500">
         <span className="inline-flex items-center gap-1">
           <InstantTip text="Обнулить счётчики запросов" place="top">

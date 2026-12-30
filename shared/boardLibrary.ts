@@ -1,12 +1,24 @@
 import { columnSections } from './columnGroups';
 import { BOARD_PALETTES, paletteSwatches, type BoardPalette } from './boardPresets';
-import type { BoardColumnConfig, ColumnGroup } from './types';
+import type { BoardColumnConfig, ColumnDuty, ColumnGroup, ColumnOwnerRole } from './types';
+import { normalizeColumnDuty, normalizeColumnOwnerRole } from './columnMeta';
+
+export type StructureColumn = {
+  key: string;
+  alias: string;
+  duty: ColumnDuty;
+  ownerRole: ColumnOwnerRole;
+};
 
 export type LibraryStructure = {
   id: string;
   name: string;
-  groups: Array<{ name: string; collapsed: boolean; columns: string[] }>;
+  groups: Array<{ name: string; collapsed: boolean; columns: StructureColumn[] }>;
 };
+
+export function structureColumnKey(column: string | StructureColumn): string {
+  return typeof column === 'string' ? column : column.key;
+}
 
 export type LibraryPalette = {
   id: string;
@@ -89,7 +101,19 @@ function parseStructure(value: unknown): LibraryStructure[] {
   const groups = row.groups.flatMap((group) => {
     if (!group || typeof group !== 'object') return [];
     const columns = Array.isArray(group.columns)
-      ? group.columns.filter((key): key is string => typeof key === 'string' && key !== '')
+      ? group.columns.flatMap((item) => {
+          if (typeof item === 'string' && item) return [{ key: item, alias: '', duty: '' as const, ownerRole: '' as const }];
+          if (!item || typeof item !== 'object') return [];
+          const row = item as Partial<StructureColumn>;
+          const key = cleanName(row.key);
+          if (!key) return [];
+          return [{
+            key,
+            alias: cleanName(row.alias),
+            duty: normalizeColumnDuty(row.duty),
+            ownerRole: normalizeColumnOwnerRole(row.ownerRole),
+          }];
+        })
       : [];
     if (!columns.length) return [];
     return [{ name: cleanName(group.name), collapsed: Boolean(group.collapsed), columns }];
@@ -202,14 +226,25 @@ export function structureSnapshot(columns: BoardColumnConfig[], groups: ColumnGr
   for (const section of sections) {
     if (section.kind === 'column') {
       const last = packed[packed.length - 1];
-      if (last && !last.name) last.columns.push(section.column.statusKey);
-      else packed.push({ name: '', collapsed: false, columns: [section.column.statusKey] });
+      const packedColumn = {
+        key: section.column.statusKey,
+        alias: section.column.alias || '',
+        duty: section.column.duty,
+        ownerRole: section.column.ownerRole,
+      };
+      if (last && !last.name) last.columns.push(packedColumn);
+      else packed.push({ name: '', collapsed: false, columns: [packedColumn] });
       continue;
     }
     packed.push({
       name: section.group.name,
       collapsed: section.group.collapsed,
-      columns: section.columns.map((column) => column.statusKey),
+      columns: section.columns.map((column) => ({
+        key: column.statusKey,
+        alias: column.alias || '',
+        duty: column.duty,
+        ownerRole: column.ownerRole,
+      })),
     });
   }
   return packed;

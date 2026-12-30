@@ -48,6 +48,11 @@ export type ElectronApi = {
   getRightTool: () => Promise<'summary' | 'drafts' | 'off' | null>;
   getBoardLibrary: () => Promise<import('../shared/boardLibrary').BoardLibrary>;
   saveBoardLibrary: (value: import('../shared/boardLibrary').BoardLibrary) => Promise<import('../shared/boardLibrary').BoardLibrary>;
+  getBoardSetupDone: () => Promise<boolean>;
+  finishBoardSetup: () => Promise<boolean>;
+  boardPackPresent: () => Promise<boolean>;
+  peekBoardPack: (secret: string) => Promise<{ boards: Array<{ name: string; alias: string }> } | null>;
+  applyBoardPack: (secret: string) => Promise<boolean>;
   getStoryPointPalette: () => Promise<{ colors: StoryPointColors; copy: StoryPointCopy }>;
   saveStoryPointPalette: (value: {
     colors: StoryPointColors;
@@ -293,6 +298,11 @@ const api: ElectronApi = {
   getRightTool: () => ipcRenderer.invoke('rightTool:get'),
   getBoardLibrary: () => ipcRenderer.invoke('settings:getBoardLibrary'),
   saveBoardLibrary: (value) => ipcRenderer.invoke('settings:saveBoardLibrary', value),
+  getBoardSetupDone: () => ipcRenderer.invoke('settings:getBoardSetupDone'),
+  finishBoardSetup: () => ipcRenderer.invoke('settings:finishBoardSetup'),
+  boardPackPresent: () => ipcRenderer.invoke('boardPack:present'),
+  peekBoardPack: (secret) => ipcRenderer.invoke('boardPack:peek', secret),
+  applyBoardPack: (secret) => ipcRenderer.invoke('boardPack:apply', secret),
   getStoryPointPalette: () => ipcRenderer.invoke('settings:getStoryPointPalette'),
   saveStoryPointPalette: (value) => ipcRenderer.invoke('settings:saveStoryPointPalette', value),
   getCloseToTray: () => ipcRenderer.invoke('app:getCloseToTray'),

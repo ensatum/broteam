@@ -38,6 +38,7 @@ import {
   type BoardLibrary,
 } from '@shared/boardLibrary';
 import { IssueTypeMenu, PresetCluster } from '../components/PresetMenus';
+import { looksLikePackKey } from '../boardSetup';
 import {
   applyBoardDrop,
   boardDragOrigin,
@@ -200,6 +201,7 @@ export default function SettingsPage(props: Props) {
   const [boardHits, setBoardHits] = useState<TrackerBoard[]>([]);
   const [boardSearch, setBoardSearch] = useState('');
   const [boardSearchError, setBoardSearchError] = useState<string | null>(null);
+  const [packOffer, setPackOffer] = useState<Array<{ name: string; alias: string }> | null>(null);
   const [boardTab, setBoardTab] = useState<number | null>(props.activeBoardId);
   const [busy, setBusy] = useState(false);
   const [importSections, setImportSections] = useState<BackupChoice>(() => ({
@@ -507,6 +509,14 @@ export default function SettingsPage(props: Props) {
       setBoardSearchError('Введите название доски, ключ очереди или id');
       return;
     }
+    const pack = looksLikePackKey(q) ? await window.api.peekBoardPack(q) : null;
+    if (pack) {
+      setPackOffer(pack.boards);
+      setBoardHits([]);
+      setBoardSearchError(null);
+      return;
+    }
+    setPackOffer(null);
     const needle = q.toLowerCase();
     const local = savedBoards
       .filter((board) => {
@@ -841,9 +851,15 @@ export default function SettingsPage(props: Props) {
       const byKey = new Map(columns.map((column) => [column.statusKey, column]));
       const used = new Set<string>();
       for (const section of snap.groups) {
-        const members = section.columns.flatMap((key) => {
-          const column = byKey.get(key);
-          return column ? [column] : [];
+        const members = section.columns.flatMap((slot) => {
+          const column = byKey.get(slot.key);
+          if (!column) return [];
+          return [{
+            ...column,
+            alias: slot.alias || column.alias,
+            duty: slot.duty || column.duty,
+            ownerRole: slot.ownerRole || column.ownerRole,
+          }];
         });
         if (!members.length) continue;
         if (!section.name) {
@@ -1720,6 +1736,7 @@ export default function SettingsPage(props: Props) {
                 if (!value.trim()) {
                   setBoardHits([]);
                   setBoardSearchError(null);
+                  setPackOffer(null);
                 }
               }}
               onKeyDown={(e) => e.key === 'Enter' && void searchBoards()}
@@ -1733,6 +1750,37 @@ export default function SettingsPage(props: Props) {
             </button>
           </div>
           {boardSearchError && <p className="text-xs text-red-600">{boardSearchError}</p>}
+          {packOffer && packOffer.length > 0 && (
+            <div className="rounded border border-slate-200 px-3 py-2 text-sm">
+              <div className="font-medium text-slate-800">Подключить пакет</div>
+              <div className="mt-1 text-slate-600">
+                {packOffer.map((board) => (board.alias || '').trim() || board.name).join(' · ')}
+              </div>
+              <button
+                type="button"
+                className="mt-2 text-emerald-700 underline"
+                disabled={busy}
+                onClick={() => {
+                  void (async () => {
+                    setBusy(true);
+                    try {
+                      const ok = await window.api.applyBoardPack(boardSearch.trim());
+                      if (!ok) return;
+                      setPackOffer(null);
+                      setBoardSearch('');
+                      props.onReloadAll?.();
+                    } catch (e) {
+                      publishErr('boards', e);
+                    } finally {
+                      setBusy(false);
+                    }
+                  })();
+                }}
+              >
+                Подключить эти доски
+              </button>
+            </div>
+          )}
           {boardSearch.trim() && boardHits.length > 0 && (
             <ul className="max-h-36 overflow-auto rounded border border-slate-200 divide-y text-sm">
               {boardHits.map((b) => (

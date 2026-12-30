@@ -69,8 +69,11 @@ import {
   writeStoryPointPalette,
   readBoardLibrary,
   writeBoardLibrary,
+  readBoardSetupDone,
+  writeBoardSetupDone,
 } from './db';
 import { exportBackupToFile, importBackupFromFile, importBackupFromPath, inspectBackupFile, type BackupSections } from './backup';
+import { applyBoardPack, boardPackPresent, peekBoardPack } from './boardPack';
 import { checkGithub, updateAppFromRepository } from './appUpdate';
 import { isNewerVersion, liveVersion } from '../shared/version';
 import { buildLiveMatrix, patchIssueInMatrix, remapMatrixPersonNames } from './boardService';
@@ -989,6 +992,14 @@ function registerIpc(): void {
   ipcMain.handle('summary:open', (_e, request: SummaryBuildRequest) => sliceStoredSummary(request));
   ipcMain.handle('settings:getBoardLibrary', () => readBoardLibrary());
   ipcMain.handle('settings:saveBoardLibrary', (_e, value: unknown) => writeBoardLibrary(value));
+  ipcMain.handle('settings:getBoardSetupDone', () => readBoardSetupDone());
+  ipcMain.handle('settings:finishBoardSetup', () => {
+    writeBoardSetupDone();
+    return true;
+  });
+  ipcMain.handle('boardPack:present', () => boardPackPresent());
+  ipcMain.handle('boardPack:peek', (_e, secret: string) => peekBoardPack(String(secret || '')));
+  ipcMain.handle('boardPack:apply', (_e, secret: string) => applyBoardPack(String(secret || '')));
   ipcMain.handle('settings:getStoryPointPalette', () => readStoryPointPalette());
   ipcMain.handle('settings:saveStoryPointPalette', (_e, value: { colors?: unknown; copy?: unknown }) =>
     writeStoryPointPalette(value),

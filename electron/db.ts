@@ -482,6 +482,14 @@ export function writeBoardLibrary(value: unknown): BoardLibrary {
   return next;
 }
 
+export function readBoardSetupDone(): boolean {
+  return getSetting('boardSetup') === 'done';
+}
+
+export function writeBoardSetupDone(): void {
+  setSetting('boardSetup', 'done');
+}
+
 export function readCloseToTray(): boolean {
   return getSetting('closeToTray') === '1';
 }
