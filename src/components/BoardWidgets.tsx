@@ -18,10 +18,10 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   CrosshairIcon,
-  MoreHorizontalIcon,
+  LockIcon,
   MoreVerticalIcon,
-  ToggleLeftIcon,
-  ToggleRightIcon,
+  PlusIcon,
+  UnlockIcon,
   XIcon,
 } from './Icons';
 import { EllipsisTitle, InstantTip } from './InstantTip';
@@ -599,6 +599,18 @@ function clampOffset(offset: number, total: number, fit: number): number {
   return Math.max(0, Math.min(max, offset));
 }
 
+function centerOffset(index: number, total: number, fit: number): number {
+  if (total <= fit) return 0;
+  return clampOffset(index - Math.floor((fit - 1) / 2), total, fit);
+}
+
+function revealOffset(index: number, current: number, total: number, fit: number): number {
+  if (total <= fit) return 0;
+  if (index < current) return index;
+  if (index >= current + fit) return clampOffset(index - fit + 1, total, fit);
+  return clampOffset(current, total, fit);
+}
+
 function rowWindow(width: number, offset: number, total: number) {
   let fit = fitCount(width, WIDGET_CARD_MIN_W, WIDGET_GAP);
   if (total <= fit) return { fit: total, left: false, right: false, inner: width, card: width > 0 ? (width - WIDGET_GAP * Math.max(0, total - 1)) / Math.max(1, total) : WIDGET_CARD_MIN_W };
@@ -815,31 +827,28 @@ function SlideRail(props: {
   onClick: () => void;
 }) {
   const vertical = props.axis === 'x';
-  const label = props.dir === 'prev' ? (vertical ? 'Предыдущие виджеты' : 'Шапки выше') : vertical ? 'Следующие виджеты' : 'Шапки ниже';
   const Icon =
     props.dir === 'prev' ? (vertical ? ChevronLeftIcon : ChevronUpIcon) : vertical ? ChevronRightIcon : ChevronDownIcon;
   return (
-    <InstantTip text={label} className={vertical ? 'flex h-full shrink-0' : 'flex w-full shrink-0'}>
-      <button
-        type="button"
-        disabled={props.disabled || props.count <= 0}
-        className={`relative flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-default disabled:text-slate-300 disabled:hover:bg-white ${
-          vertical ? 'h-full w-6' : 'h-6 w-full'
-        }`}
-        onClick={props.onClick}
-      >
-        <Icon className="h-3.5 w-3.5" />
-        {props.count > 0 ? (
-          <span
-            className={`absolute tabular-nums text-[10px] leading-none text-slate-500 ${
-              vertical ? 'bottom-1 left-0 right-0 text-center' : 'left-1 top-1/2 -translate-y-1/2'
-            }`}
-          >
-            {props.count}
-          </span>
-        ) : null}
-      </button>
-    </InstantTip>
+    <button
+      type="button"
+      disabled={props.disabled || props.count <= 0}
+      className={`relative flex shrink-0 items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-default disabled:text-slate-300 disabled:hover:bg-white ${
+        vertical ? 'h-full w-6' : 'h-6 w-full'
+      }`}
+      onClick={props.onClick}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {props.count > 0 ? (
+        <span
+          className={`absolute tabular-nums text-[10px] leading-none text-slate-500 ${
+            vertical ? 'bottom-1 left-0 right-0 text-center' : 'left-1 top-1/2 -translate-y-1/2'
+          }`}
+        >
+          {props.count}
+        </span>
+      ) : null}
+    </button>
   );
 }
 
@@ -926,15 +935,14 @@ export function BoardWidgets(props: {
   onPick: (issue: TrackerIssue) => void;
 }) {
   const [store, setStore] = useState<StoredWidgets>(loadStore);
-  const [editing, setEditing] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
   const [settingsId, setSettingsId] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuBtnRef = useRef<HTMLButtonElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const [stripBox, setStripBox] = useState({ w: 0, h: 0 });
   const [slideX, setSlideX] = useState(0);
   const [slideY, setSlideY] = useState(0);
+  const [focus, setFocus] = useState<{ id: string; center: boolean } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [epicQuery, setEpicQuery] = useState('');
@@ -954,10 +962,10 @@ export function BoardWidgets(props: {
   const [sortOver, setSortOver] = useState<SortKey | null>(null);
   const [widgetPage, setWidgetPage] = useState<Record<string, number>>({});
   const items = store.items;
-  const visible = items.filter((item) => editing || !item.hidden);
+  const visible = items.filter((item) => unlocked || !item.hidden);
   const settingsItem = settingsId ? items.find((item) => item.id === settingsId) || null : null;
   const shown = settingsItem ? [settingsItem] : visible;
-  const wide = store.wide && !settingsItem && !editing;
+  const wide = store.wide && !settingsItem && !unlocked;
   const wideItem = visible.find((item) => item.id === store.wideId) || visible[0] || null;
   const epicNeedle = epicQuery.trim().toLowerCase();
   const filteredEpics = boardEpics.filter((epic) => {
@@ -1065,13 +1073,28 @@ export function BoardWidgets(props: {
   }
 
   function closeSettings(discardPending = true) {
-    if (discardPending && pendingId && settingsId === pendingId) dropPending(pendingId);
+    const id = settingsId;
+    const dropping = Boolean(discardPending && pendingId && settingsId === pendingId);
+    if (dropping) dropPending(pendingId);
     setSettingsId(null);
     setEpicQuery('');
     setEpicOpen(false);
     setSortOpen(false);
     setStatusOpen(false);
     setTitleError('');
+    if (id && !dropping) setFocus({ id, center: false });
+  }
+
+  function deleteWidget(id: string) {
+    if (pendingId === id) setPendingId(null);
+    patchItems((prev) => prev.filter((entry) => entry.id !== id));
+    setSettingsId(null);
+    setEpicQuery('');
+    setEpicOpen(false);
+    setSortOpen(false);
+    setStatusOpen(false);
+    setTitleError('');
+    setFocus(null);
   }
 
   function addWidget() {
@@ -1085,7 +1108,6 @@ export function BoardWidgets(props: {
     };
     commit({ ...store, items: [...kept, item], wideId: store.wideId && store.wideId !== pendingId ? store.wideId : id });
     setPendingId(id);
-    setMenuOpen(false);
     setEpicQuery('');
     setEpicOpen(false);
     setSortOpen(false);
@@ -1115,7 +1137,38 @@ export function BoardWidgets(props: {
   useEffect(() => {
     setSlideX(0);
     setSlideY(0);
-  }, [props.fill, store.wide, editing]);
+  }, [props.fill, unlocked]);
+
+  useLayoutEffect(() => {
+    if (!focus || wide || settingsItem) return;
+    const node = stripRef.current;
+    if (!node) return;
+    const width = Math.max(0, node.clientWidth - 16);
+    const height = Math.max(0, node.clientHeight - 6);
+    if (width <= 0) return;
+    const index = visible.findIndex((item) => item.id === focus.id);
+    if (index < 0) {
+      setFocus(null);
+      return;
+    }
+    if (props.fill) {
+      let win = fillWindow(width, height, 0, visible.length);
+      const rowOf = (cols: number) => Math.floor(index / Math.max(1, cols));
+      let totalRows = Math.max(1, Math.ceil(visible.length / Math.max(1, win.cols)));
+      let next = focus.center ? centerOffset(rowOf(win.cols), totalRows, win.rows) : revealOffset(rowOf(win.cols), slideY, totalRows, win.rows);
+      win = fillWindow(width, height, next, visible.length);
+      totalRows = Math.max(1, Math.ceil(visible.length / Math.max(1, win.cols)));
+      next = focus.center ? centerOffset(rowOf(win.cols), totalRows, win.rows) : revealOffset(rowOf(win.cols), slideY, totalRows, win.rows);
+      setSlideY(next);
+    } else {
+      let fit = rowWindow(width, 0, visible.length).fit;
+      let next = focus.center ? centerOffset(index, visible.length, fit) : revealOffset(index, slideX, visible.length, fit);
+      fit = rowWindow(width, next, visible.length).fit;
+      next = focus.center ? centerOffset(index, visible.length, fit) : revealOffset(index, slideX, visible.length, fit);
+      setSlideX(next);
+    }
+    setFocus(null);
+  }, [focus, wide, settingsItem, visible, props.fill, slideX, slideY]);
 
   function renderHeader(item: WidgetItem, compact: boolean) {
     const settingsOpen = settingsId === item.id;
@@ -1129,35 +1182,47 @@ export function BoardWidgets(props: {
     return (
       <header
         className={`flex min-h-7 shrink-0 items-center gap-1 px-2 py-0.5 text-sm font-semibold ${compact ? '' : 'border-b'} ${
-          editing && !compact ? 'cursor-grab' : ''
+          settingsOpen ? '' : unlocked && !compact ? 'cursor-grab' : 'cursor-pointer'
         }`}
         style={{ background: headerBg, borderColor: hexTint(color, 0.35), color: headerText }}
         onDoubleClick={(event) => {
-          if (compact || editing || settingsId) return;
+          if (compact || unlocked || settingsId) return;
           event.preventDefault();
-          if (store.wide) commit({ ...store, wide: false });
-          else commit({ ...store, wide: true, wideId: item.id });
+          if (store.wide) {
+            commit({ ...store, wide: false });
+            setFocus({ id: item.id, center: true });
+          } else commit({ ...store, wide: true, wideId: item.id });
         }}
       >
-        <span className={`min-w-0 truncate ${prefs.title.trim() ? '' : 'font-medium opacity-70'}`}>{title}</span>
-        <span className="shrink-0 tabular-nums">· {rows.length}</span>
-        {editing && !compact && item.kind === 'custom' && (
-          <InstantTip text="Удалить виджет">
-            <button
-              type="button"
-              className={iconBtn}
-              style={{ color }}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (pendingId === item.id) setPendingId(null);
-                patchItems((prev) => prev.filter((entry) => entry.id !== item.id));
-                if (settingsId === item.id) closeSettings(false);
+        {settingsOpen && !compact ? (
+          <>
+            <span onDoubleClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>
+              <ColorField
+                size="xs"
+                placement="below"
+                value={draft.color}
+                onChange={(hex) => setDraft((prev) => ({ ...prev, color: hex }))}
+              />
+            </span>
+            <input
+              type="text"
+              className="h-5 min-w-0 flex-1 rounded border border-white/70 bg-white/80 px-1.5 text-sm font-semibold"
+              style={{ color: headerText }}
+              maxLength={TITLE_MAX}
+              placeholder="Заголовок"
+              value={draft.title}
+              onChange={(event) => {
+                setTitleError('');
+                setDraft((prev) => ({ ...prev, title: event.target.value }));
               }}
-            >
-              <XIcon className="h-3 w-3" />
-            </button>
-          </InstantTip>
+              onDoubleClick={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+            />
+          </>
+        ) : (
+          <span className={`min-w-0 truncate ${prefs.title.trim() ? '' : 'font-medium opacity-70'}`}>{title}</span>
         )}
+        <span className="shrink-0 tabular-nums">· {rows.length}</span>
         <InstantTip text="Настройки виджета" className="ml-auto">
           <button
             type="button"
@@ -1170,7 +1235,7 @@ export function BoardWidgets(props: {
             }}
             onDoubleClick={(event) => event.stopPropagation()}
           >
-            <MoreHorizontalIcon className="h-3.5 w-3.5" />
+            <MoreVerticalIcon className="h-3.5 w-3.5" />
           </button>
         </InstantTip>
       </header>
@@ -1181,49 +1246,24 @@ export function BoardWidgets(props: {
     const rows = collectWidgetIssues(props.issues, item.kind, props.columnOf, settingsId === item.id ? draft : item.prefs);
     if (settingsId === item.id) {
       return (
-        <div className="@container flex min-h-0 flex-1 flex-col text-[11px] text-slate-700">
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
-            <div className="grid grid-cols-2 items-start gap-x-2 gap-y-1.5 @min-[36rem]:grid-cols-3 @min-[56rem]:grid-cols-4">
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <ColorField
-                    size="xs"
-                    placement="below"
-                    value={draft.color}
-                    onChange={(hex) => setDraft((prev) => ({ ...prev, color: hex }))}
-                  />
-                  <input
-                    type="text"
-                    className="h-6 min-w-0 flex-1 rounded border border-slate-200 px-1.5"
-                    maxLength={TITLE_MAX}
-                    placeholder="Заголовок"
-                    value={draft.title}
-                    onChange={(event) => {
-                      setTitleError('');
-                      setDraft((prev) => ({ ...prev, title: event.target.value }));
-                    }}
-                  />
-                  <InstantTip text={settingsItem?.hidden ? 'Показать виджет' : 'Скрыть виджет'}>
-                    <button
-                      type="button"
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-slate-100"
-                      onClick={() => {
-                        if (!settingsItem) return;
-                        patchItems((prev) =>
-                          prev.map((entry) => (entry.id === settingsItem.id ? { ...entry, hidden: !entry.hidden } : entry)),
-                        );
-                      }}
-                    >
-                      {settingsItem?.hidden ? (
-                        <ToggleLeftIcon className="h-4 w-4 text-slate-400" />
-                      ) : (
-                        <ToggleRightIcon filled className="h-4 w-4 text-emerald-600" />
-                      )}
-                    </button>
-                  </InstantTip>
-                </div>
-                {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
-              </div>
+        <div className="@container flex min-h-0 flex-1 flex-col bg-slate-50 text-[11px] text-slate-700">
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+            {titleError ? <div className="mb-1.5 text-[10px] text-red-600">{titleError}</div> : null}
+            <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2.5 @min-[36rem]:grid-cols-3 @min-[56rem]:grid-cols-4">
+              <label className="flex h-6 items-center gap-1.5 text-slate-600">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 rounded border-slate-300"
+                  checked={!settingsItem?.hidden}
+                  onChange={() => {
+                    if (!settingsItem) return;
+                    patchItems((prev) =>
+                      prev.map((entry) => (entry.id === settingsItem.id ? { ...entry, hidden: !entry.hidden } : entry)),
+                    );
+                  }}
+                />
+                Видимость
+              </label>
               <div className="flex h-6 items-center gap-1.5">
                 <span className="shrink-0 text-slate-500">Задач</span>
                 <div className="flex h-6 min-w-0 flex-1 overflow-hidden rounded border border-slate-200">
@@ -1274,7 +1314,7 @@ export function BoardWidgets(props: {
                   )}
                 </DropMenu>
                 {draft.statusTypes.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
+                <div className="mt-2 flex flex-wrap gap-1">
                   {draft.statusTypes.map((key) => (
                     <span
                       key={key}
@@ -1323,7 +1363,7 @@ export function BoardWidgets(props: {
                   )}
                 </DropMenu>
                 <div
-                  className="mt-1.5 flex flex-wrap gap-1"
+                  className="mt-2 flex flex-wrap gap-1"
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={() => {
                     if (sortDrag && sortOver) {
@@ -1387,7 +1427,7 @@ export function BoardWidgets(props: {
                 </div>
               </div>
             </div>
-            <div className="mt-1.5">
+            <div className="mt-2">
               <input
                 ref={epicInputRef}
                 type="text"
@@ -1434,7 +1474,7 @@ export function BoardWidgets(props: {
                 )}
               </DropMenu>
               {draft.epics.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
+                <div className="mt-2 flex flex-wrap gap-1">
                   {draft.epics.map((key) => {
                     const epic = boardEpics.find((item) => item.key === key);
                     const display = epic?.display || '';
@@ -1465,7 +1505,7 @@ export function BoardWidgets(props: {
                 </div>
               )}
             </div>
-            <div className="mt-1.5 grid grid-cols-2 items-start gap-x-2">
+            <div className="mt-2 grid grid-cols-2 items-start gap-x-3">
               <StepSlider
                 label="Приоритет"
                 steps={PRIORITY_STEPS}
@@ -1480,21 +1520,34 @@ export function BoardWidgets(props: {
               />
             </div>
           </div>
-          <div className="flex shrink-0 justify-end gap-1 border-t border-slate-100 px-2 py-1">
-            <button
-              type="button"
-              className="h-6 rounded px-2 text-slate-600 hover:bg-slate-100"
-              onClick={() => closeSettings()}
-            >
-              Отменить
-            </button>
-            <button
-              type="button"
-              className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
-              onClick={applySettings}
-            >
-              Применить
-            </button>
+          <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-100 bg-white px-2 py-1">
+            {settingsItem?.kind === 'custom' ? (
+              <button
+                type="button"
+                className="h-6 rounded px-2 text-red-600 hover:bg-red-50"
+                onClick={() => settingsItem && deleteWidget(settingsItem.id)}
+              >
+                Удалить
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-1">
+              <button
+                type="button"
+                className="h-6 rounded px-2 text-slate-600 hover:bg-slate-100"
+                onClick={() => closeSettings()}
+              >
+                Отменить
+              </button>
+              <button
+                type="button"
+                className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
+                onClick={applySettings}
+              >
+                Применить
+              </button>
+            </div>
           </div>
         </div>
       );
@@ -1567,31 +1620,27 @@ export function BoardWidgets(props: {
           className="@container flex h-6 shrink-0 items-center justify-between border-t px-1"
           style={{ borderColor: hexTint(item.prefs.color, 0.28), background: hexTint(item.prefs.color, 0.08) }}
         >
-          <InstantTip text="Назад">
-            <button
-              type="button"
-              disabled={page <= 0}
-              className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
-              style={{ color: darkenHex(item.prefs.color, 0.35) }}
-              onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page - 1 }))}
-            >
-              <ChevronLeftIcon className="h-3.5 w-3.5" />
-            </button>
-          </InstantTip>
+          <button
+            type="button"
+            disabled={page <= 0}
+            className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
+            style={{ color: darkenHex(item.prefs.color, 0.35) }}
+            onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page - 1 }))}
+          >
+            <ChevronLeftIcon className="h-3.5 w-3.5" />
+          </button>
           <span className="hidden min-w-0 truncate tabular-nums text-[10px] text-slate-500 @[9.5rem]:inline">
             {page * limit + 1}–{Math.min(rows.length, (page + 1) * limit)}
           </span>
-          <InstantTip text="Далее">
-            <button
-              type="button"
-              disabled={page >= pageCount - 1}
-              className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
-              style={{ color: darkenHex(item.prefs.color, 0.35) }}
-              onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page + 1 }))}
-            >
-              <ChevronRightIcon className="h-3.5 w-3.5" />
-            </button>
-          </InstantTip>
+          <button
+            type="button"
+            disabled={page >= pageCount - 1}
+            className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
+            style={{ color: darkenHex(item.prefs.color, 0.35) }}
+            onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page + 1 }))}
+          >
+            <ChevronRightIcon className="h-3.5 w-3.5" />
+          </button>
         </div>
       ) : null}
       </div>
@@ -1601,7 +1650,7 @@ export function BoardWidgets(props: {
   function renderCard(item: WidgetItem, className: string, index: number) {
     const settingsOpen = settingsId === item.id;
     const color = settingsOpen ? draft.color : item.prefs.color;
-    const canDrag = editing && !settingsItem && !wide;
+    const canDrag = unlocked && !settingsItem && !wide;
     return (
       <section
         key={item.id}
@@ -1615,7 +1664,7 @@ export function BoardWidgets(props: {
           if (!canDrag || !dragId) return;
           event.preventDefault();
           const box = event.currentTarget.getBoundingClientRect();
-          const before = props.fill ? event.clientY < box.top + box.height / 2 : event.clientX < box.left + box.width / 2;
+          const before = event.clientX < box.left + box.width / 2;
           setDropIndex(before ? index : index + 1);
         }}
         onDrop={(event) => {
@@ -1631,9 +1680,7 @@ export function BoardWidgets(props: {
         }}
         className={`@container flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
           item.hidden ? 'border-dashed opacity-60' : ''
-        } ${dragId === item.id ? 'opacity-60' : ''} ${
-          dropIndex === index || (dropIndex === index + 1 && index === shown.length - 1) ? 'ring-2 ring-sky-500' : ''
-        }`}
+        } ${dragId === item.id ? 'opacity-60' : ''}`}
         style={{ borderColor: color }}
       >
         {renderHeader(item, false)}
@@ -1650,9 +1697,10 @@ export function BoardWidgets(props: {
   const fillOffset = clampOffset(slideY, fillRowsTotal, fillSlide.rows);
   const headerOffset = clampOffset(slideY, visible.length, headerSlide.fit);
 
-  function dropMark(index: number) {
-    if (!editing || settingsItem || dropIndex !== index) return null;
-    return <div key={`drop-${index}`} className={`${props.fill ? 'col-span-full h-1' : 'w-1 self-stretch'} rounded bg-sky-500`} />;
+  function dropActive(index: number) {
+    if (!unlocked || settingsItem || !dragId || dropIndex !== index) return false;
+    const from = shown.findIndex((item) => item.id === dragId);
+    return from >= 0 && dropIndex !== from && dropIndex !== from + 1;
   }
 
   function onFillWheel(event: WheelEvent<HTMLDivElement>) {
@@ -1672,41 +1720,31 @@ export function BoardWidgets(props: {
       className={`flex w-full min-w-0 flex-col border-t border-slate-200 bg-slate-50 ${props.fill ? 'min-h-0 flex-1' : 'shrink-0'}`}
       style={panelStyle}
     >
-      <div className="flex h-6 shrink-0 items-center justify-end px-2">
-        <InstantTip text="Меню виджетов">
+      <div className="flex h-6 shrink-0 items-center justify-end gap-0.5 px-2">
+        <InstantTip text="Добавить виджет">
           <button
-            ref={menuBtnRef}
             type="button"
-            aria-pressed={menuOpen || editing}
-            className={`inline-flex h-5 w-5 items-center justify-center rounded ${
-              menuOpen || editing ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'
-            }`}
-            onClick={() => setMenuOpen((open) => !open)}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-600 hover:bg-slate-200"
+            onClick={() => addWidget()}
           >
-            <MoreVerticalIcon className="h-3.5 w-3.5" />
+            <PlusIcon className="h-3.5 w-3.5" />
           </button>
         </InstantTip>
-        <ActionMenu open={menuOpen} anchor={menuBtnRef.current} onClose={() => setMenuOpen(false)}>
-          <MenuItem
-            active={editing}
+        <InstantTip text={unlocked ? 'Запретить перетаскивание' : 'Разрешить перетаскивание'}>
+          <button
+            type="button"
+            aria-pressed={unlocked}
+            className={`inline-flex h-5 w-5 items-center justify-center rounded ${
+              unlocked ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'
+            }`}
             onClick={() => {
-              setMenuOpen(false);
-              setEditing((on) => {
-                if (on) closeSettings();
-                return !on;
-              });
+              if (unlocked) closeSettings();
+              setUnlocked((on) => !on);
             }}
           >
-            Редактировать
-          </MenuItem>
-          <MenuItem
-            onClick={() => {
-              addWidget();
-            }}
-          >
-            Добавить
-          </MenuItem>
-        </ActionMenu>
+            {unlocked ? <UnlockIcon className="h-3.5 w-3.5" /> : <LockIcon className="h-3.5 w-3.5" />}
+          </button>
+        </InstantTip>
       </div>
       {wide && wideItem ? (
         <div ref={stripRef} className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5">
@@ -1771,15 +1809,25 @@ export function BoardWidgets(props: {
                 />
               ) : null}
               <div
-                className="grid min-h-0 min-w-0 flex-1 gap-2 overflow-hidden"
+                className="grid min-h-0 min-w-0 flex-1 gap-2 overflow-visible"
                 style={{
                   gridTemplateColumns: `repeat(${fillSlide.cols}, minmax(0, 1fr))`,
                   gridTemplateRows: `repeat(${fillSlide.rows}, minmax(${WIDGET_CARD_MIN_H}px, 1fr))`,
                 }}
               >
-                {shown.slice(fillOffset * fillSlide.cols, (fillOffset + fillSlide.rows) * fillSlide.cols).map((item, index) => {
+                {shown.slice(fillOffset * fillSlide.cols, (fillOffset + fillSlide.rows) * fillSlide.cols).map((item, index, slice) => {
                   const absolute = fillOffset * fillSlide.cols + index;
-                  return renderCard(item, 'min-h-0', absolute);
+                  return (
+                    <div key={item.id} className="relative min-h-0">
+                      {dropActive(absolute) ? (
+                        <div className={`absolute top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500 ${absolute === 0 ? 'left-0' : '-left-1'}`} />
+                      ) : null}
+                      {index === slice.length - 1 && dropActive(absolute + 1) ? (
+                        <div className="absolute right-0 top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500" />
+                      ) : null}
+                      {renderCard(item, 'h-full min-h-0', absolute)}
+                    </div>
+                  );
                 })}
               </div>
               {fillSlide.right ? (
@@ -1809,13 +1857,17 @@ export function BoardWidgets(props: {
                     transition: `transform ${SLIDE_MS}ms ease`,
                   }}
                 >
-                  {shown.flatMap((item, index) => [
-                    dropMark(index),
-                    <div key={item.id} className="h-full shrink-0" style={{ width: rowSlide.card }}>
+                  {shown.map((item, index) => (
+                    <div key={item.id} className="relative h-full shrink-0" style={{ width: rowSlide.card }}>
+                      {dropActive(index) ? (
+                        <div className={`absolute top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500 ${index === 0 ? 'left-0' : '-left-1'}`} />
+                      ) : null}
+                      {index === shown.length - 1 && dropActive(shown.length) ? (
+                        <div className="absolute right-0 top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500" />
+                      ) : null}
                       {renderCard(item, 'h-full', index)}
-                    </div>,
-                  ])}
-                  {dropMark(shown.length)}
+                    </div>
+                  ))}
                 </div>
               </div>
               {rowSlide.right ? (

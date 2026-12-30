@@ -748,6 +748,26 @@ export function MoreVerticalIcon({ className = 'h-3.5 w-3.5' }: { className?: st
   );
 }
 
+/** Feather: lock */
+export function LockIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...strokeCrisp} aria-hidden>
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </svg>
+  );
+}
+
+/** Feather: unlock */
+export function UnlockIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...strokeCrisp} aria-hidden>
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+    </svg>
+  );
+}
+
 /** Feather: chevron-up */
 export function ChevronUpIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
