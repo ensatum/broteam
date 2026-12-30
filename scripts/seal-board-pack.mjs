@@ -101,7 +101,7 @@ function readPack(db) {
 
 const secret = fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '');
 if (!looksLikePackKey(secret)) {
-  console.error('Ключ пакета досок: 32 символа A-Za-z0-9_-');
+  console.error('Нужно подтверждение.');
   process.exit(1);
 }
 
@@ -111,7 +111,6 @@ try {
   const out = path.join(root, 'build', 'board-pack.bin');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, sealBoardPack(payload, secret));
-  console.log(`Пакет досок запечатан: ${payload.boards.length}`);
 } finally {
   db.close();
 }

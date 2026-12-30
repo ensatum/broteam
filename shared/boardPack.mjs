@@ -11,7 +11,7 @@ function deriveKey(secret, salt) {
 }
 
 export function sealBoardPack(payload, secret) {
-  if (!looksLikePackKey(secret)) throw new Error('Ключ пакета досок: 32 символа A-Za-z0-9_-');
+  if (!looksLikePackKey(secret)) throw new Error('Нужно подтверждение.');
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', deriveKey(secret, salt), iv);
