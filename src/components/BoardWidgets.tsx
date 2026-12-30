@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type WheelEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { BoardMatrix, SavedBoard, TrackerIssue } from '@shared/types';
 import {
@@ -12,14 +12,16 @@ import {
 } from '@shared/columnMeta';
 import { NORMAL_PRIORITY_ORDER, priorityOrderOf } from '@shared/priority';
 import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
+  CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   CrosshairIcon,
-  EyeIcon,
-  EyeOffIcon,
-  GearIcon,
+  MoreHorizontalIcon,
+  MoreVerticalIcon,
+  ToggleLeftIcon,
+  ToggleRightIcon,
   XIcon,
 } from './Icons';
 import { EllipsisTitle, InstantTip } from './InstantTip';
@@ -138,8 +140,14 @@ const MISSING_MARKS: Array<{
 
 export const WIDGET_PANEL_MIN_PX = 280;
 export const WIDGET_PANEL_DEFAULT_PX = 288;
+export const WIDGET_CARD_MIN_W = 176;
+export const WIDGET_CARD_MIN_H = 168;
 const LIMIT_STEPS = [5, 10, 20, 50] as const;
 export const WIDGET_SPLIT_PX = 6;
+const WIDGET_GAP = 8;
+const RAIL_PX = 24;
+const SLIDE_MS = 180;
+const WIDE_HEADER_PX = 28;
 
 export function loadWidgetHeight(): number {
   try {
@@ -176,7 +184,9 @@ function defaultPrefs(kind: WidgetKind): WidgetPrefs {
 }
 
 function widgetTitle(kind: WidgetKind, prefs: WidgetPrefs): string {
-  return prefs.title.trim() || TITLES[kind];
+  const title = prefs.title.trim();
+  if (title) return title;
+  return kind === 'custom' ? 'Заголовок' : TITLES[kind];
 }
 
 function epicKeysOf(items: EpicRef[]): Set<string> {
@@ -358,7 +368,7 @@ function parsePrefs(kind: WidgetKind, raw: Partial<WidgetPrefs> | undefined): Wi
     sorts: parseSorts(raw.sorts),
     limit: typeof raw.limit === 'number' && raw.limit >= 1 ? snapLimit(raw.limit) : 10,
     color: typeof raw.color === 'string' && COLOR_RE.test(raw.color) ? raw.color : DEFAULT_COLORS[kind],
-    title: title.length >= TITLE_MIN ? title : fallback.title,
+    title: title.length >= TITLE_MIN ? title : title === '' && kind === 'custom' ? '' : fallback.title,
   };
 }
 
@@ -579,11 +589,71 @@ function moveSort(sorts: SortSpec[], from: SortKey | null, over: SortKey | null)
   return next;
 }
 
-function fillSlot(count: number, index: number): string {
-  if (count <= 3) return 'col-span-2';
-  if (count === 4) return 'col-span-3';
-  if (index < 3) return 'col-span-2';
-  return 'col-span-3';
+function fitCount(space: number, min: number, gap: number): number {
+  if (space <= 0) return 1;
+  return Math.max(1, Math.floor((space + gap) / (min + gap)));
+}
+
+function clampOffset(offset: number, total: number, fit: number): number {
+  const max = Math.max(0, total - fit);
+  return Math.max(0, Math.min(max, offset));
+}
+
+function rowWindow(width: number, offset: number, total: number) {
+  let fit = fitCount(width, WIDGET_CARD_MIN_W, WIDGET_GAP);
+  if (total <= fit) return { fit: total, left: false, right: false, inner: width, card: width > 0 ? (width - WIDGET_GAP * Math.max(0, total - 1)) / Math.max(1, total) : WIDGET_CARD_MIN_W };
+  let left = offset > 0;
+  let right = true;
+  let inner = width;
+  for (let i = 0; i < 3; i += 1) {
+    inner = width - (left ? RAIL_PX + WIDGET_GAP : 0) - (right ? RAIL_PX + WIDGET_GAP : 0);
+    fit = Math.max(1, Math.min(total, fitCount(inner, WIDGET_CARD_MIN_W, WIDGET_GAP)));
+    const off = clampOffset(offset, total, fit);
+    left = off > 0;
+    right = off + fit < total;
+  }
+  inner = width - (left ? RAIL_PX + WIDGET_GAP : 0) - (right ? RAIL_PX + WIDGET_GAP : 0);
+  const card = Math.max(WIDGET_CARD_MIN_W, (inner - WIDGET_GAP * Math.max(0, fit - 1)) / Math.max(1, fit));
+  return { fit, left, right, inner, card };
+}
+
+function fillWindow(width: number, height: number, offset: number, total: number) {
+  let cols = fitCount(width, WIDGET_CARD_MIN_W, WIDGET_GAP);
+  let rows = fitCount(height, WIDGET_CARD_MIN_H, WIDGET_GAP);
+  const totalRows = Math.max(1, Math.ceil(total / Math.max(1, cols)));
+  if (totalRows <= rows) {
+    return { cols, rows: totalRows, left: false, right: false, innerW: width, innerH: height };
+  }
+  let up = offset > 0;
+  let down = true;
+  let innerW = width;
+  let innerH = height;
+  for (let i = 0; i < 3; i += 1) {
+    innerH = height - (up ? RAIL_PX + WIDGET_GAP : 0) - (down ? RAIL_PX + WIDGET_GAP : 0);
+    cols = fitCount(innerW, WIDGET_CARD_MIN_W, WIDGET_GAP);
+    rows = Math.max(1, fitCount(innerH, WIDGET_CARD_MIN_H, WIDGET_GAP));
+    const pages = Math.max(1, Math.ceil(total / Math.max(1, cols)));
+    const off = clampOffset(offset, pages, rows);
+    up = off > 0;
+    down = off + rows < pages;
+  }
+  innerH = height - (up ? RAIL_PX + WIDGET_GAP : 0) - (down ? RAIL_PX + WIDGET_GAP : 0);
+  return { cols, rows, left: up, right: down, innerW, innerH };
+}
+
+function headerWindow(height: number, offset: number, total: number) {
+  let fit = fitCount(height, WIDE_HEADER_PX, 4);
+  if (total <= fit) return { fit: total, up: false, down: false };
+  let up = offset > 0;
+  let down = true;
+  for (let i = 0; i < 3; i += 1) {
+    const inner = height - (up ? RAIL_PX + 4 : 0) - (down ? RAIL_PX + 4 : 0);
+    fit = Math.max(1, Math.min(total, fitCount(inner, WIDE_HEADER_PX, 4)));
+    const off = clampOffset(offset, total, fit);
+    up = off > 0;
+    down = off + fit < total;
+  }
+  return { fit, up, down };
 }
 
 function epicBadgeText(key: string, display: string): string {
@@ -737,6 +807,115 @@ function DropMenu(props: {
   );
 }
 
+function SlideRail(props: {
+  axis: 'x' | 'y';
+  dir: 'prev' | 'next';
+  count: number;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const vertical = props.axis === 'x';
+  const label = props.dir === 'prev' ? (vertical ? 'Предыдущие виджеты' : 'Шапки выше') : vertical ? 'Следующие виджеты' : 'Шапки ниже';
+  const Icon =
+    props.dir === 'prev' ? (vertical ? ChevronLeftIcon : ChevronUpIcon) : vertical ? ChevronRightIcon : ChevronDownIcon;
+  return (
+    <InstantTip text={label} className={vertical ? 'flex h-full shrink-0' : 'flex w-full shrink-0'}>
+      <button
+        type="button"
+        disabled={props.disabled || props.count <= 0}
+        className={`relative flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:cursor-default disabled:text-slate-300 disabled:hover:bg-white ${
+          vertical ? 'h-full w-6' : 'h-6 w-full'
+        }`}
+        onClick={props.onClick}
+      >
+        <Icon className="h-3.5 w-3.5" />
+        {props.count > 0 ? (
+          <span
+            className={`absolute tabular-nums text-[10px] leading-none text-slate-500 ${
+              vertical ? 'bottom-1 left-0 right-0 text-center' : 'left-1 top-1/2 -translate-y-1/2'
+            }`}
+          >
+            {props.count}
+          </span>
+        ) : null}
+      </button>
+    </InstantTip>
+  );
+}
+
+export function ActionMenu(props: {
+  open: boolean;
+  anchor: HTMLElement | null;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!props.open || !props.anchor) {
+      setPlace(null);
+      return;
+    }
+    const placeMenu = () => {
+      const box = props.anchor!.getBoundingClientRect();
+      const width = 168;
+      const height = menuRef.current?.offsetHeight || 72;
+      let left = box.right - width;
+      let top = box.bottom + 4;
+      if (left < 8) left = 8;
+      if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
+      if (top + height > window.innerHeight - 8) top = Math.max(8, box.top - 4 - height);
+      setPlace({ left, top });
+    };
+    placeMenu();
+    window.addEventListener('resize', placeMenu);
+    window.addEventListener('scroll', placeMenu, true);
+    return () => {
+      window.removeEventListener('resize', placeMenu);
+      window.removeEventListener('scroll', placeMenu, true);
+    };
+  }, [props.open, props.anchor]);
+  useEffect(() => {
+    if (!props.open) return;
+    const onDoc = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target) || props.anchor?.contains(target)) return;
+      props.onClose();
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [props.open, props.anchor, props.onClose]);
+  if (!props.open) return null;
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="fixed z-[10040] min-w-[10.5rem] rounded border border-slate-300 bg-white py-1 shadow-lg"
+      style={{ left: place?.left ?? -9999, top: place?.top ?? 0, visibility: place ? 'visible' : 'hidden' }}
+    >
+      {props.children}
+    </div>,
+    document.body,
+  );
+}
+
+export function MenuItem(props: { active?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      disabled={props.disabled}
+      className={`flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs disabled:text-slate-300 ${
+        props.active ? 'bg-slate-100 text-slate-900' : 'text-slate-700 hover:bg-slate-50'
+      }`}
+      onClick={props.onClick}
+    >
+      <span className="inline-flex h-3.5 w-3.5 items-center justify-center">
+        {props.active ? <CheckIcon className="h-3 w-3" /> : null}
+      </span>
+      {props.children}
+    </button>
+  );
+}
+
 export function BoardWidgets(props: {
   issues: TrackerIssue[];
   boards?: SavedBoard[];
@@ -749,6 +928,15 @@ export function BoardWidgets(props: {
   const [store, setStore] = useState<StoredWidgets>(loadStore);
   const [editing, setEditing] = useState(false);
   const [settingsId, setSettingsId] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [stripBox, setStripBox] = useState({ w: 0, h: 0 });
+  const [slideX, setSlideX] = useState(0);
+  const [slideY, setSlideY] = useState(0);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [epicQuery, setEpicQuery] = useState('');
   const [epicOpen, setEpicOpen] = useState(false);
   const [epicShown, setEpicShown] = useState(EPIC_PAGE);
@@ -788,16 +976,26 @@ export function BoardWidgets(props: {
     commit({ ...store, items: update(store.items) });
   }
 
-  function move(id: string, dir: -1 | 1) {
+  function moveTo(id: string, toIndex: number) {
     patchItems((prev) => {
-      const index = prev.findIndex((item) => item.id === id);
-      const nextIndex = index + dir;
-      if (index < 0 || nextIndex < 0 || nextIndex >= prev.length) return prev;
+      const from = prev.findIndex((item) => item.id === id);
+      if (from < 0) return prev;
       const next = prev.slice();
-      const [item] = next.splice(index, 1);
-      next.splice(nextIndex, 0, item);
+      const [item] = next.splice(from, 1);
+      const clamped = Math.max(0, Math.min(next.length, toIndex > from ? toIndex - 1 : toIndex));
+      next.splice(clamped, 0, item);
       return next;
     });
+  }
+
+  function dropPending(id: string | null) {
+    if (!id) return;
+    commit({
+      ...store,
+      items: store.items.filter((item) => item.id !== id),
+      wideId: store.wideId === id ? store.items.find((item) => item.id !== id)?.id ?? null : store.wideId,
+    });
+    setPendingId((current) => (current === id ? null : current));
   }
 
   function openSettings(item: WidgetItem) {
@@ -811,9 +1009,10 @@ export function BoardWidgets(props: {
       closeSettings();
       return;
     }
+    if (pendingId && pendingId !== item.id) dropPending(pendingId);
     setDraft({
       ...item.prefs,
-      title: widgetTitle(item.kind, item.prefs),
+      title: pendingId === item.id ? item.prefs.title : widgetTitle(item.kind, item.prefs),
       statusTypes: item.prefs.statusTypes.length ? item.prefs.statusTypes : [...OPEN_STATUSES],
     });
     setSettingsId(item.id);
@@ -861,10 +1060,12 @@ export function BoardWidgets(props: {
     };
     patchItems((prev) => prev.map((item) => (item.id === settingsItem.id ? { ...item, prefs } : item)));
     setWidgetPage((prev) => ({ ...prev, [settingsItem.id]: 0 }));
-    closeSettings();
+    setPendingId((current) => (current === settingsItem.id ? null : current));
+    closeSettings(false);
   }
 
-  function closeSettings() {
+  function closeSettings(discardPending = true) {
+    if (discardPending && pendingId && settingsId === pendingId) dropPending(pendingId);
     setSettingsId(null);
     setEpicQuery('');
     setEpicOpen(false);
@@ -874,13 +1075,47 @@ export function BoardWidgets(props: {
   }
 
   function addWidget() {
+    const kept = pendingId ? store.items.filter((entry) => entry.id !== pendingId) : store.items;
     const id = `custom-${Date.now()}`;
-    const item: WidgetItem = { id, kind: 'custom', hidden: false, prefs: defaultPrefs('custom') };
-    commit({ ...store, items: [...store.items, item], wideId: store.wideId || id });
-    setEditing(true);
+    const item: WidgetItem = {
+      id,
+      kind: 'custom',
+      hidden: false,
+      prefs: { ...defaultPrefs('custom'), title: '' },
+    };
+    commit({ ...store, items: [...kept, item], wideId: store.wideId && store.wideId !== pendingId ? store.wideId : id });
+    setPendingId(id);
+    setMenuOpen(false);
+    setEpicQuery('');
+    setEpicOpen(false);
+    setSortOpen(false);
+    setStatusOpen(false);
+    setTitleError('');
+    setEpicShown(EPIC_PAGE);
+    setDraft({ ...item.prefs, statusTypes: [...OPEN_STATUSES] });
+    setSettingsId(id);
   }
 
   const panelStyle = props.fill ? undefined : { height: props.height ?? WIDGET_PANEL_DEFAULT_PX };
+
+  useLayoutEffect(() => {
+    const node = stripRef.current;
+    if (!node) return;
+    const measure = () =>
+      setStripBox({
+        w: Math.max(0, node.clientWidth - 16),
+        h: Math.max(0, node.clientHeight - 6),
+      });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [props.fill, props.height, wide, settingsId, visible.length, store.wide]);
+
+  useEffect(() => {
+    setSlideX(0);
+    setSlideY(0);
+  }, [props.fill, store.wide, editing]);
 
   function renderHeader(item: WidgetItem, compact: boolean) {
     const settingsOpen = settingsId === item.id;
@@ -893,57 +1128,51 @@ export function BoardWidgets(props: {
     const iconBtn = 'inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/50';
     return (
       <header
-        className={`flex min-h-7 shrink-0 items-center gap-1 px-2 py-0.5 text-sm font-semibold ${compact ? '' : 'border-b'}`}
+        className={`flex min-h-7 shrink-0 items-center gap-1 px-2 py-0.5 text-sm font-semibold ${compact ? '' : 'border-b'} ${
+          editing && !compact ? 'cursor-grab' : ''
+        }`}
         style={{ background: headerBg, borderColor: hexTint(color, 0.35), color: headerText }}
+        onDoubleClick={(event) => {
+          if (compact || editing || settingsId) return;
+          event.preventDefault();
+          if (store.wide) commit({ ...store, wide: false });
+          else commit({ ...store, wide: true, wideId: item.id });
+        }}
       >
-        <span className="min-w-0 truncate">{title}</span>
+        <span className={`min-w-0 truncate ${prefs.title.trim() ? '' : 'font-medium opacity-70'}`}>{title}</span>
         <span className="shrink-0 tabular-nums">· {rows.length}</span>
-        {editing && !compact && (
-          <span className="flex shrink-0 items-center gap-0.5" style={{ color }}>
-            <button type="button" title="Левее" className={iconBtn} onClick={() => move(item.id, -1)}>
-              <ArrowLeftIcon className="h-3 w-3" />
-            </button>
-            <button type="button" title="Правее" className={iconBtn} onClick={() => move(item.id, 1)}>
-              <ArrowRightIcon className="h-3 w-3" />
-            </button>
+        {editing && !compact && item.kind === 'custom' && (
+          <InstantTip text="Удалить виджет">
             <button
               type="button"
-              title={item.hidden ? 'Показать виджет' : 'Скрыть виджет'}
               className={iconBtn}
-              onClick={() =>
-                patchItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, hidden: !entry.hidden } : entry)))
-              }
+              style={{ color }}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (pendingId === item.id) setPendingId(null);
+                patchItems((prev) => prev.filter((entry) => entry.id !== item.id));
+                if (settingsId === item.id) closeSettings(false);
+              }}
             >
-              {item.hidden ? <EyeIcon className="h-3 w-3" /> : <EyeOffIcon className="h-3 w-3" />}
+              <XIcon className="h-3 w-3" />
             </button>
-            {item.kind === 'custom' && (
-              <button
-                type="button"
-                title="Удалить виджет"
-                className={iconBtn}
-                onClick={() => {
-                  patchItems((prev) => prev.filter((entry) => entry.id !== item.id));
-                  if (settingsId === item.id) setSettingsId(null);
-                }}
-              >
-                <XIcon className="h-3 w-3" />
-              </button>
-            )}
-          </span>
+          </InstantTip>
         )}
-        <button
-          type="button"
-          title="Настройки виджета"
-          aria-pressed={settingsOpen}
-          className={`ml-auto ${iconBtn} ${settingsOpen ? 'bg-white/60' : ''}`}
-          style={{ color }}
-          onClick={(event) => {
-            event.stopPropagation();
-            openSettings(item);
-          }}
-        >
-          <GearIcon className="h-3.5 w-3.5" />
-        </button>
+        <InstantTip text="Настройки виджета" className="ml-auto">
+          <button
+            type="button"
+            aria-pressed={settingsOpen}
+            className={`${iconBtn} ${settingsOpen ? 'bg-white/60' : ''}`}
+            style={{ color }}
+            onClick={(event) => {
+              event.stopPropagation();
+              openSettings(item);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <MoreHorizontalIcon className="h-3.5 w-3.5" />
+          </button>
+        </InstantTip>
       </header>
     );
   }
@@ -974,8 +1203,45 @@ export function BoardWidgets(props: {
                       setDraft((prev) => ({ ...prev, title: event.target.value }));
                     }}
                   />
+                  <InstantTip text={settingsItem?.hidden ? 'Показать виджет' : 'Скрыть виджет'}>
+                    <button
+                      type="button"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-600 hover:bg-slate-100"
+                      onClick={() => {
+                        if (!settingsItem) return;
+                        patchItems((prev) =>
+                          prev.map((entry) => (entry.id === settingsItem.id ? { ...entry, hidden: !entry.hidden } : entry)),
+                        );
+                      }}
+                    >
+                      {settingsItem?.hidden ? (
+                        <ToggleLeftIcon className="h-4 w-4 text-slate-400" />
+                      ) : (
+                        <ToggleRightIcon filled className="h-4 w-4 text-emerald-600" />
+                      )}
+                    </button>
+                  </InstantTip>
                 </div>
                 {titleError ? <div className="mt-0.5 text-[10px] text-red-600">{titleError}</div> : null}
+              </div>
+              <div className="flex h-6 items-center gap-1.5">
+                <span className="shrink-0 text-slate-500">Задач</span>
+                <div className="flex h-6 min-w-0 flex-1 overflow-hidden rounded border border-slate-200">
+                  {LIMIT_STEPS.map((step) => {
+                    const active = snapLimit(draft.limit) === step;
+                    return (
+                      <button
+                        key={step}
+                        type="button"
+                        aria-pressed={active}
+                        className={`min-w-0 flex-1 ${active ? 'bg-sky-700 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+                        onClick={() => setDraft((prev) => ({ ...prev, limit: step }))}
+                      >
+                        {step}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <div>
                 <button
@@ -1028,25 +1294,6 @@ export function BoardWidgets(props: {
                   ))}
                 </div>
                 )}
-              </div>
-              <div className="flex h-6 items-center gap-1.5">
-                <span className="shrink-0 text-slate-500">Задач</span>
-                <div className="flex h-6 min-w-0 flex-1 overflow-hidden rounded border border-slate-200">
-                  {LIMIT_STEPS.map((step) => {
-                    const active = snapLimit(draft.limit) === step;
-                    return (
-                      <button
-                        key={step}
-                        type="button"
-                        aria-pressed={active}
-                        className={`min-w-0 flex-1 ${active ? 'bg-sky-700 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
-                        onClick={() => setDraft((prev) => ({ ...prev, limit: step }))}
-                      >
-                        {step}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
               <div>
                 <button
@@ -1237,7 +1484,7 @@ export function BoardWidgets(props: {
             <button
               type="button"
               className="h-6 rounded px-2 text-slate-600 hover:bg-slate-100"
-              onClick={closeSettings}
+              onClick={() => closeSettings()}
             >
               Отменить
             </button>
@@ -1317,44 +1564,75 @@ export function BoardWidgets(props: {
       </ul>
       {canPage ? (
         <div
-          className="flex h-6 shrink-0 items-center justify-between border-t px-1"
+          className="@container flex h-6 shrink-0 items-center justify-between border-t px-1"
           style={{ borderColor: hexTint(item.prefs.color, 0.28), background: hexTint(item.prefs.color, 0.08) }}
         >
-          <button
-            type="button"
-            disabled={page <= 0}
-            className="h-5 rounded px-1.5 text-[11px] hover:bg-white/70 disabled:hover:bg-transparent"
-            style={{ color: darkenHex(item.prefs.color, 0.35) }}
-            onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page - 1 }))}
-          >
-            Назад
-          </button>
-          <span className="tabular-nums text-[10px] text-slate-500">
-            {page * limit + 1}–{Math.min(rows.length, (page + 1) * limit)} · {rows.length}
+          <InstantTip text="Назад">
+            <button
+              type="button"
+              disabled={page <= 0}
+              className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
+              style={{ color: darkenHex(item.prefs.color, 0.35) }}
+              onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page - 1 }))}
+            >
+              <ChevronLeftIcon className="h-3.5 w-3.5" />
+            </button>
+          </InstantTip>
+          <span className="hidden min-w-0 truncate tabular-nums text-[10px] text-slate-500 @[9.5rem]:inline">
+            {page * limit + 1}–{Math.min(rows.length, (page + 1) * limit)}
           </span>
-          <button
-            type="button"
-            disabled={page >= pageCount - 1}
-            className="h-5 rounded px-1.5 text-[11px] hover:bg-white/70 disabled:hover:bg-transparent"
-            style={{ color: darkenHex(item.prefs.color, 0.35) }}
-            onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page + 1 }))}
-          >
-            Далее
-          </button>
+          <InstantTip text="Далее">
+            <button
+              type="button"
+              disabled={page >= pageCount - 1}
+              className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
+              style={{ color: darkenHex(item.prefs.color, 0.35) }}
+              onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page + 1 }))}
+            >
+              <ChevronRightIcon className="h-3.5 w-3.5" />
+            </button>
+          </InstantTip>
         </div>
       ) : null}
       </div>
     );
   }
 
-  function renderCard(item: WidgetItem, className: string) {
+  function renderCard(item: WidgetItem, className: string, index: number) {
     const settingsOpen = settingsId === item.id;
     const color = settingsOpen ? draft.color : item.prefs.color;
+    const canDrag = editing && !settingsItem && !wide;
     return (
       <section
         key={item.id}
-        className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
+        draggable={canDrag}
+        onDragStart={() => {
+          if (!canDrag) return;
+          setDragId(item.id);
+          setDropIndex(index);
+        }}
+        onDragOver={(event) => {
+          if (!canDrag || !dragId) return;
+          event.preventDefault();
+          const box = event.currentTarget.getBoundingClientRect();
+          const before = props.fill ? event.clientY < box.top + box.height / 2 : event.clientX < box.left + box.width / 2;
+          setDropIndex(before ? index : index + 1);
+        }}
+        onDrop={(event) => {
+          if (!canDrag || !dragId || dropIndex == null) return;
+          event.preventDefault();
+          moveTo(dragId, dropIndex);
+          setDragId(null);
+          setDropIndex(null);
+        }}
+        onDragEnd={() => {
+          setDragId(null);
+          setDropIndex(null);
+        }}
+        className={`@container flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
           item.hidden ? 'border-dashed opacity-60' : ''
+        } ${dragId === item.id ? 'opacity-60' : ''} ${
+          dropIndex === index || (dropIndex === index + 1 && index === shown.length - 1) ? 'ring-2 ring-sky-500' : ''
         }`}
         style={{ borderColor: color }}
       >
@@ -1364,76 +1642,191 @@ export function BoardWidgets(props: {
     );
   }
 
+  const rowSlide = rowWindow(stripBox.w, slideX, shown.length);
+  const fillSlide = fillWindow(stripBox.w, stripBox.h, slideY, shown.length);
+  const headerSlide = headerWindow(stripBox.h, slideY, visible.length);
+  const rowOffset = clampOffset(slideX, shown.length, rowSlide.fit);
+  const fillRowsTotal = Math.max(1, Math.ceil(shown.length / Math.max(1, fillSlide.cols)));
+  const fillOffset = clampOffset(slideY, fillRowsTotal, fillSlide.rows);
+  const headerOffset = clampOffset(slideY, visible.length, headerSlide.fit);
+
+  function dropMark(index: number) {
+    if (!editing || settingsItem || dropIndex !== index) return null;
+    return <div key={`drop-${index}`} className={`${props.fill ? 'col-span-full h-1' : 'w-1 self-stretch'} rounded bg-sky-500`} />;
+  }
+
+  function onFillWheel(event: WheelEvent<HTMLDivElement>) {
+    if (fillRowsTotal <= fillSlide.rows) return;
+    event.preventDefault();
+    setSlideY((current) => clampOffset(current + (event.deltaY > 0 ? 1 : -1), fillRowsTotal, fillSlide.rows));
+  }
+
+  function onHeaderWheel(event: WheelEvent<HTMLDivElement>) {
+    if (visible.length <= headerSlide.fit) return;
+    event.preventDefault();
+    setSlideY((current) => clampOffset(current + (event.deltaY > 0 ? 1 : -1), visible.length, headerSlide.fit));
+  }
+
   return (
     <div
       className={`flex w-full min-w-0 flex-col border-t border-slate-200 bg-slate-50 ${props.fill ? 'min-h-0 flex-1' : 'shrink-0'}`}
       style={panelStyle}
     >
-      <div className="flex h-6 shrink-0 items-center justify-end gap-1 px-2">
-        {editing && (
+      <div className="flex h-6 shrink-0 items-center justify-end px-2">
+        <InstantTip text="Меню виджетов">
           <button
+            ref={menuBtnRef}
             type="button"
-            className="h-5 rounded px-1.5 text-[11px] text-slate-600 hover:bg-slate-200"
-            onClick={addWidget}
+            aria-pressed={menuOpen || editing}
+            className={`inline-flex h-5 w-5 items-center justify-center rounded ${
+              menuOpen || editing ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'
+            }`}
+            onClick={() => setMenuOpen((open) => !open)}
           >
-            Добавить виджет
+            <MoreVerticalIcon className="h-3.5 w-3.5" />
           </button>
-        )}
-        <button
-          type="button"
-          aria-pressed={store.wide}
-          className={`h-5 rounded px-1.5 text-[11px] ${store.wide ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'}`}
-          onClick={() => commit({ ...store, wide: !store.wide, wideId: store.wideId || visible[0]?.id || null })}
-        >
-          {store.wide ? 'Сетка' : 'Широкий'}
-        </button>
-        <button
-          type="button"
-          aria-pressed={editing}
-          className={`h-5 rounded px-1.5 text-[11px] ${editing ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-200'}`}
-          onClick={() => {
-            setEditing((on) => !on);
-            setSettingsId(null);
-          }}
-        >
-          {editing ? 'Готово' : 'Править виджеты'}
-        </button>
+        </InstantTip>
+        <ActionMenu open={menuOpen} anchor={menuBtnRef.current} onClose={() => setMenuOpen(false)}>
+          <MenuItem
+            active={editing}
+            onClick={() => {
+              setMenuOpen(false);
+              setEditing((on) => {
+                if (on) closeSettings();
+                return !on;
+              });
+            }}
+          >
+            Редактировать
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              addWidget();
+            }}
+          >
+            Добавить
+          </MenuItem>
+        </ActionMenu>
       </div>
       {wide && wideItem ? (
-        <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5">
-          <div className="flex w-[20%] min-w-0 shrink-0 flex-col gap-1 overflow-y-auto">
-            {visible.map((item) => {
-              const color = item.prefs.color;
-              const selected = item.id === wideItem.id;
-              return (
-                <div
-                  key={item.id}
-                  className={`cursor-pointer overflow-hidden rounded border text-left ${selected ? 'shadow-[0_1px_4px_rgba(15,23,42,0.16)]' : 'opacity-80'}`}
-                  style={{ borderColor: color }}
-                  onClick={() => commit({ ...store, wideId: item.id })}
-                >
-                  {renderHeader(item, true)}
-                </div>
-              );
-            })}
+        <div ref={stripRef} className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5">
+          <div className="flex w-[20%] min-w-0 shrink-0 flex-col gap-1" onWheel={onHeaderWheel}>
+            {headerSlide.up ? (
+              <SlideRail
+                axis="y"
+                dir="prev"
+                count={headerOffset}
+                onClick={() => setSlideY((current) => clampOffset(current - 1, visible.length, headerSlide.fit))}
+              />
+            ) : null}
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden">
+              <div
+                className="flex flex-col gap-1"
+                style={{
+                  transform: `translateY(-${headerOffset * (WIDE_HEADER_PX + 4)}px)`,
+                  transition: `transform ${SLIDE_MS}ms ease`,
+                }}
+              >
+                {visible.map((item) => {
+                  const color = item.prefs.color;
+                  const selected = item.id === wideItem.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`cursor-pointer overflow-hidden rounded border text-left ${selected ? 'shadow-[0_1px_4px_rgba(15,23,42,0.16)]' : 'opacity-80'}`}
+                      style={{ borderColor: color }}
+                      onClick={() => commit({ ...store, wideId: item.id })}
+                    >
+                      {renderHeader(item, true)}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            {headerSlide.down ? (
+              <SlideRail
+                axis="y"
+                dir="next"
+                count={Math.max(0, visible.length - headerOffset - headerSlide.fit)}
+                onClick={() => setSlideY((current) => clampOffset(current + 1, visible.length, headerSlide.fit))}
+              />
+            ) : null}
           </div>
-          {renderCard(wideItem, 'min-h-0 flex-1')}
+          {renderCard(wideItem, 'min-h-0 flex-1', 0)}
         </div>
       ) : (
-        <div
-          className={`min-h-0 min-w-0 flex-1 gap-2 overflow-hidden px-2 pb-1.5 ${
-            props.fill && !settingsItem ? 'grid grid-cols-6 grid-rows-2' : 'flex'
-          }`}
-        >
+        <div ref={stripRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-2 pb-1.5">
           {shown.length === 0 ? (
             <div className="flex flex-1 items-center justify-center text-[12px] text-slate-400">Нет виджетов</div>
+          ) : settingsItem ? (
+            renderCard(settingsItem, 'min-h-0 flex-1', 0)
+          ) : props.fill ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2" onWheel={onFillWheel}>
+              {fillSlide.left ? (
+                <SlideRail
+                  axis="y"
+                  dir="prev"
+                  count={fillOffset * fillSlide.cols}
+                  onClick={() => setSlideY((current) => clampOffset(current - 1, fillRowsTotal, fillSlide.rows))}
+                />
+              ) : null}
+              <div
+                className="grid min-h-0 min-w-0 flex-1 gap-2 overflow-hidden"
+                style={{
+                  gridTemplateColumns: `repeat(${fillSlide.cols}, minmax(0, 1fr))`,
+                  gridTemplateRows: `repeat(${fillSlide.rows}, minmax(${WIDGET_CARD_MIN_H}px, 1fr))`,
+                }}
+              >
+                {shown.slice(fillOffset * fillSlide.cols, (fillOffset + fillSlide.rows) * fillSlide.cols).map((item, index) => {
+                  const absolute = fillOffset * fillSlide.cols + index;
+                  return renderCard(item, 'min-h-0', absolute);
+                })}
+              </div>
+              {fillSlide.right ? (
+                <SlideRail
+                  axis="y"
+                  dir="next"
+                  count={Math.max(0, shown.length - (fillOffset + fillSlide.rows) * fillSlide.cols)}
+                  onClick={() => setSlideY((current) => clampOffset(current + 1, fillRowsTotal, fillSlide.rows))}
+                />
+              ) : null}
+            </div>
           ) : (
-            shown.map((item, index) =>
-              renderCard(
-                item,
-                props.fill && !settingsItem ? fillSlot(visible.length, index) : settingsItem ? 'flex-1' : 'flex-1',
-              ),
-            )
+            <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden">
+              {rowSlide.left ? (
+                <SlideRail
+                  axis="x"
+                  dir="prev"
+                  count={rowOffset}
+                  onClick={() => setSlideX((current) => clampOffset(current - 1, shown.length, rowSlide.fit))}
+                />
+              ) : null}
+              <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                <div
+                  className="flex h-full gap-2"
+                  style={{
+                    transform: `translateX(-${rowOffset * (rowSlide.card + WIDGET_GAP)}px)`,
+                    transition: `transform ${SLIDE_MS}ms ease`,
+                  }}
+                >
+                  {shown.flatMap((item, index) => [
+                    dropMark(index),
+                    <div key={item.id} className="h-full shrink-0" style={{ width: rowSlide.card }}>
+                      {renderCard(item, 'h-full', index)}
+                    </div>,
+                  ])}
+                  {dropMark(shown.length)}
+                </div>
+              </div>
+              {rowSlide.right ? (
+                <SlideRail
+                  axis="x"
+                  dir="next"
+                  count={Math.max(0, shown.length - rowOffset - rowSlide.fit)}
+                  onClick={() => setSlideX((current) => clampOffset(current + 1, shown.length, rowSlide.fit))}
+                />
+              ) : null}
+            </div>
           )}
         </div>
       )}

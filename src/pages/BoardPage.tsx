@@ -36,8 +36,10 @@ import { PointsSumBadge } from '../components/StoryPointsControl';
 import { LoadTrack } from '../components/LoadTrack';
 import SummaryDock, { PeriodField } from '../components/SummaryDock';
 import {
+  ActionMenu,
   BoardWidgets,
   loadWidgetHeight,
+  MenuItem,
   saveWidgetHeight,
   WIDGET_PANEL_MIN_PX,
   WIDGET_SPLIT_PX,
@@ -83,8 +85,8 @@ import {
   ShieldIcon,
   BatteryChargingIcon,
   UserCheckIcon,
-  TableIcon,
-  CheckIcon,
+  MoreVerticalIcon,
+  XCircleIcon,
   XIcon,
   MoveIcon,
   Maximize2Icon,
@@ -811,6 +813,8 @@ export default function BoardPage(props: Props) {
     [props.columns, props.activeBoardId],
   );
   const [reorderMode, setReorderMode] = useState(false);
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
+  const tableMenuRef = useRef<HTMLButtonElement>(null);
   const [crossBoards, setCrossBoards] = useState<Record<string, boolean>>(loadCrossBoards);
   const [crossBusy, setCrossBusy] = useState(false);
   const crossLock = useRef(false);
@@ -2943,23 +2947,6 @@ export default function BoardPage(props: Props) {
           </button>
           <button
             type="button"
-            aria-pressed={reorderMode}
-            disabled={editMuted}
-            title="Редактировать таблицу"
-            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium ${
-              reorderMode
-                ? 'border-[#3647d2] bg-[#3647d2] text-white hover:border-[#2a38b0] hover:bg-[#2a38b0]'
-                : editMuted
-                  ? 'cursor-default border-slate-200 bg-slate-50 text-slate-400'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-            }`}
-            onClick={toggleEdit}
-          >
-            <TableIcon className="h-3.5 w-3.5" />
-            Редактировать таблицу
-          </button>
-          <button
-            type="button"
             aria-pressed={crossOn}
             disabled={crossBusy || props.refreshingBoardId != null}
             title="Учитывать задачи других досок, которые есть и на этой"
@@ -3631,8 +3618,28 @@ export default function BoardPage(props: Props) {
   const basketMode = summaryMode && !summaryList;
   const basketSource =
     basketMode && summaryReady && (summaryActivity || summaryIndirect) ? scopedIssues : cellListedIssues;
+  const wholeBoard =
+    !selection || (selection.kind === 'issues' && selection.developerId == null && selection.statusKey == null);
+  const basketPool = (() => {
+    if (!(basketMode && summaryReady && summaryIndirect && summaryPerson && wholeBoard)) return basketSource;
+    const source = reflowed?.matrix ?? sourceMatrix;
+    if (!source) return basketSource;
+    const have = new Set(basketSource.map((issue) => issue.key));
+    const extra: TrackerIssue[] = [];
+    for (const issue of uniqueMatrixIssues(source)) {
+      if (have.has(issue.key)) continue;
+      if (boardScope === 'changes' && !unseenChangeKeys.has(issue.key)) continue;
+      if (boardScope === 'done' && !issueIsBoardDone(issue, doneStatusKeys, finalKeys)) continue;
+      if (boardScope === 'open' && issueIsBoardDone(issue, doneStatusKeys, finalKeys)) continue;
+      if (boardScope === 'critical' && !isAboveNormalPriority(issue)) continue;
+      if (!isIndirectIssue(summaryByKey.get(issue.key), issue, summaryPerson)) continue;
+      extra.push(issue);
+      have.add(issue.key);
+    }
+    return extra.length ? basketSource.concat(extra) : basketSource;
+  })();
   const listedIssues = basketMode
-    ? basketSource.filter((issue) => {
+    ? basketPool.filter((issue) => {
         const row = summaryByKey.get(issue.key);
         if (
           summaryPlans &&
@@ -4115,6 +4122,13 @@ export default function BoardPage(props: Props) {
               <FeatherGridIcon />
             </RailButton>
             <RailButton
+              title={widgetsOpen ? 'Скрыть виджеты' : 'Показать виджеты'}
+              pressed={widgetsOpen}
+              onClick={() => setWidgetsOpen((open) => !open)}
+            >
+              <ActivityIcon className="h-4 w-4" />
+            </RailButton>
+            <RailButton
               title="Фильтры"
               pressed={filtersOpen}
               onClick={() => {
@@ -4133,14 +4147,6 @@ export default function BoardPage(props: Props) {
                   {activeFilterCount}
                 </span>
               )}
-            </RailButton>
-            <RailButton
-              title={widgetsOpen ? 'Скрыть виджеты' : 'Показать виджеты'}
-              pressed={widgetsOpen}
-              className="mt-auto"
-              onClick={() => setWidgetsOpen((open) => !open)}
-            >
-              <ActivityIcon className="h-4 w-4" />
             </RailButton>
           </div>
         {filtersOpen && (
@@ -4442,6 +4448,18 @@ export default function BoardPage(props: Props) {
                   {sprintMark}
                 </span>
               )}
+              {reorderMode && tableMode !== 'hidden' && (
+                <InstantTip text="Закончить редактирование">
+                  <button
+                    type="button"
+                    className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded bg-amber-200 px-1.5 text-[10px] font-semibold text-amber-950"
+                    onClick={leaveReorder}
+                  >
+                    Редактирование
+                    <XCircleIcon className="h-3 w-3" />
+                  </button>
+                </InstantTip>
+              )}
             </div>
             </div>
             <InstantTip text={props.refreshingBoardId != null ? 'Обновление доски…' : 'Обновить эту доску'}>
@@ -4504,19 +4522,6 @@ export default function BoardPage(props: Props) {
                   {boardTotals.critical}
                 </button>
               </InstantTip>
-              <InstantTip text="Готово" className="inline-flex h-5 items-center">
-                <button
-                  type="button"
-                  className={scopeBadgeClass(
-                    boardScope === 'done',
-                    'bg-emerald-100 text-emerald-900',
-                    'bg-emerald-900 text-emerald-100',
-                  )}
-                  onClick={() => chooseBoardScope('done')}
-                >
-                  {boardTotals.done}
-                </button>
-              </InstantTip>
               <InstantTip text="Не готово" className="inline-flex h-5 items-center">
                 <button
                   type="button"
@@ -4528,6 +4533,19 @@ export default function BoardPage(props: Props) {
                   onClick={() => chooseBoardScope('open')}
                 >
                   {boardTotals.open}
+                </button>
+              </InstantTip>
+              <InstantTip text="Готово" className="inline-flex h-5 items-center">
+                <button
+                  type="button"
+                  className={scopeBadgeClass(
+                    boardScope === 'done',
+                    'bg-emerald-100 text-emerald-900',
+                    'bg-emerald-900 text-emerald-100',
+                  )}
+                  onClick={() => chooseBoardScope('done')}
+                >
+                  {boardTotals.done}
                 </button>
               </InstantTip>
               <InstantTip text="Всего" className="inline-flex h-5 items-center">
@@ -4543,16 +4561,40 @@ export default function BoardPage(props: Props) {
                   {boardTotals.total}
                 </button>
               </InstantTip>
-              <button
-                type="button"
-                aria-pressed={summaryMode}
-                className={`ml-1 inline-flex h-5 items-center rounded px-1.5 text-[10px] font-semibold ${
-                  summaryMode ? 'bg-amber-200 text-amber-950' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-                onClick={() => setSummaryMode((on) => !on)}
-              >
-                Сводка
-              </button>
+              <InstantTip text="Меню таблицы">
+                <button
+                  ref={tableMenuRef}
+                  type="button"
+                  aria-pressed={tableMenuOpen || reorderMode || summaryMode}
+                  className={`inline-flex h-5 w-5 items-center justify-center rounded ${
+                    tableMenuOpen || reorderMode || summaryMode ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                  onClick={() => setTableMenuOpen((open) => !open)}
+                >
+                  <MoreVerticalIcon className="h-3.5 w-3.5" />
+                </button>
+              </InstantTip>
+              <ActionMenu open={tableMenuOpen} anchor={tableMenuRef.current} onClose={() => setTableMenuOpen(false)}>
+                <MenuItem
+                  active={reorderMode}
+                  disabled={editMuted}
+                  onClick={() => {
+                    setTableMenuOpen(false);
+                    toggleEdit();
+                  }}
+                >
+                  Редактировать
+                </MenuItem>
+                <MenuItem
+                  active={summaryMode}
+                  onClick={() => {
+                    setTableMenuOpen(false);
+                    setSummaryMode((on) => !on);
+                  }}
+                >
+                  Сводка
+                </MenuItem>
+              </ActionMenu>
             </div>
           </div>}
           {castPersonId != null && (tableShown || issuesOpen) && (
@@ -4569,19 +4611,6 @@ export default function BoardPage(props: Props) {
                 onClick={() => setSummaryPersonId(null)}
               >
                 <XIcon className="h-3 w-3" />
-              </button>
-            </div>
-          )}
-          {reorderMode && tableMode !== 'hidden' && (
-            <div className="flex h-5 shrink-0 items-center gap-1.5 border-b border-amber-300 bg-amber-50 px-2 text-[11px] text-amber-950">
-              <span className="font-medium">Редактирование таблицы</span>
-              <button
-                type="button"
-                title="Готово"
-                className="ml-auto inline-flex h-4 w-4 items-center justify-center rounded bg-emerald-600 text-white hover:bg-emerald-700"
-                onClick={leaveReorder}
-              >
-                <CheckIcon className="h-3 w-3" />
               </button>
             </div>
           )}

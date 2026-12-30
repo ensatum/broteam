@@ -708,11 +708,42 @@ export function CoffeeIcon({ className = 'h-3.5 w-3.5' }: { className?: string }
   );
 }
 
+/** Feather: chevron-left */
+export function ChevronLeftIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...strokeCrisp} aria-hidden>
+      <polyline points="15 18 9 12 15 6" />
+    </svg>
+  );
+}
+
 /** Feather: chevron-right */
 export function ChevronRightIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...strokeCrisp} aria-hidden>
       <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+/** Feather: more-horizontal */
+export function MoreHorizontalIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...strokeCrisp} aria-hidden>
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+      <circle cx="5" cy="12" r="1" />
+    </svg>
+  );
+}
+
+/** Feather: more-vertical */
+export function MoreVerticalIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...strokeCrisp} aria-hidden>
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="12" cy="5" r="1" />
+      <circle cx="12" cy="19" r="1" />
     </svg>
   );
 }
