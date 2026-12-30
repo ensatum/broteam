@@ -1208,6 +1208,10 @@ export function BoardWidgets(props: {
     setSlideY(0);
   }, [props.fill, unlocked]);
 
+  useEffect(() => () => {
+    document.body.style.userSelect = '';
+  }, []);
+
   useEffect(() => {
     if (!drag) return;
     const onMove = (event: PointerEvent) => moveDrag(event);
@@ -1788,7 +1792,7 @@ export function BoardWidgets(props: {
           dragMovedRef.current = false;
         }}
         className={`@container relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
-          canDrag ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+          canDrag ? `select-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}` : ''
         } ${item.hidden && !dragging ? 'opacity-60' : ''} ${dragging ? 'z-30 opacity-[0.45]' : ''}`}
         style={{
           borderColor: color,
@@ -1907,6 +1911,9 @@ export function BoardWidgets(props: {
     if (!strip) return;
     const rows = props.fill ? fillSlide.rows : 1;
     const cols = props.fill ? fillSlide.colsNeeded : Math.max(1, shown.length);
+    event.preventDefault();
+    document.body.style.userSelect = 'none';
+    window.getSelection()?.removeAllRanges();
     event.currentTarget.setPointerCapture(event.pointerId);
     writeDrop(index);
     writeDrag({
@@ -1998,6 +2005,8 @@ export function BoardWidgets(props: {
       const target = dropIndexRef.current;
       if (target != null) moveTo(current.id, target);
     }
+    document.body.style.userSelect = '';
+    window.getSelection()?.removeAllRanges();
     writeDrag(null);
     writeDrop(null);
     const node = event.currentTarget;
