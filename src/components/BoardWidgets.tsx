@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type WheelEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { BoardMatrix, SavedBoard, TrackerIssue } from '@shared/types';
 import {
@@ -21,6 +21,7 @@ import {
   LockIcon,
   MoreVerticalIcon,
   PlusIcon,
+  TrashIcon,
   UnlockIcon,
   XIcon,
 } from './Icons';
@@ -60,6 +61,34 @@ type StoredWidgets = {
   items: WidgetItem[];
   wide: boolean;
   wideId: string | null;
+};
+
+type WidgetDrag = {
+  id: string;
+  index: number;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  phase: 'x' | 'y' | null;
+  phaseX: number;
+  phaseY: number;
+  frozenX: number;
+  frozenY: number;
+  rows: number;
+  cols: number;
+  originRow: number;
+  originCol: number;
+  originLeft: number;
+  originTop: number;
+  cardW: number;
+  cardH: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  moved: boolean;
 };
 
 const STORE_KEY = 'broteam.widgets';
@@ -148,6 +177,8 @@ const WIDGET_GAP = 8;
 const RAIL_PX = 24;
 const SLIDE_MS = 180;
 const WIDE_HEADER_PX = 28;
+const WIDGET_FILL_MAX_ROWS = 3;
+const DRAG_START_PX = 6;
 
 export function loadWidgetHeight(): number {
   try {
@@ -629,28 +660,62 @@ function rowWindow(width: number, offset: number, total: number) {
   return { fit, left, right, inner, card };
 }
 
-function fillWindow(width: number, height: number, offset: number, total: number) {
-  let cols = fitCount(width, WIDGET_CARD_MIN_W, WIDGET_GAP);
-  let rows = fitCount(height, WIDGET_CARD_MIN_H, WIDGET_GAP);
-  const totalRows = Math.max(1, Math.ceil(total / Math.max(1, cols)));
-  if (totalRows <= rows) {
-    return { cols, rows: totalRows, left: false, right: false, innerW: width, innerH: height };
-  }
-  let up = offset > 0;
-  let down = true;
-  let innerW = width;
-  let innerH = height;
+function fillBand(width: number, height: number, offset: number, total: number) {
+  const maxRows = Math.max(1, Math.min(WIDGET_FILL_MAX_ROWS, fitCount(height, WIDGET_CARD_MIN_H, WIDGET_GAP)));
+  const choose = (space: number) => {
+    const maxCols = fitCount(space, WIDGET_CARD_MIN_W, WIDGET_GAP);
+    let rows = 1;
+    for (let row = 1; row <= maxRows; row += 1) {
+      rows = row;
+      if (Math.ceil(Math.max(total, 1) / row) <= maxCols) break;
+    }
+    const colsNeeded = Math.max(1, Math.ceil(Math.max(total, 1) / rows));
+    const cols = Math.max(1, Math.min(maxCols, colsNeeded));
+    return { rows, cols, colsNeeded };
+  };
+  let picked = choose(width);
+  let left = offset > 0;
+  let right = offset + picked.cols < picked.colsNeeded;
+  let inner = width;
   for (let i = 0; i < 3; i += 1) {
-    innerH = height - (up ? RAIL_PX + WIDGET_GAP : 0) - (down ? RAIL_PX + WIDGET_GAP : 0);
-    cols = fitCount(innerW, WIDGET_CARD_MIN_W, WIDGET_GAP);
-    rows = Math.max(1, fitCount(innerH, WIDGET_CARD_MIN_H, WIDGET_GAP));
-    const pages = Math.max(1, Math.ceil(total / Math.max(1, cols)));
-    const off = clampOffset(offset, pages, rows);
-    up = off > 0;
-    down = off + rows < pages;
+    inner = width - (left ? RAIL_PX + WIDGET_GAP : 0) - (right ? RAIL_PX + WIDGET_GAP : 0);
+    picked = choose(inner);
+    const off = clampOffset(offset, picked.colsNeeded, picked.cols);
+    left = off > 0;
+    right = off + picked.cols < picked.colsNeeded;
   }
-  innerH = height - (up ? RAIL_PX + WIDGET_GAP : 0) - (down ? RAIL_PX + WIDGET_GAP : 0);
-  return { cols, rows, left: up, right: down, innerW, innerH };
+  inner = Math.max(0, width - (left ? RAIL_PX + WIDGET_GAP : 0) - (right ? RAIL_PX + WIDGET_GAP : 0));
+  picked = choose(inner);
+  const card =
+    inner > 0
+      ? Math.max(WIDGET_CARD_MIN_W, (inner - WIDGET_GAP * Math.max(0, picked.cols - 1)) / Math.max(1, picked.cols))
+      : WIDGET_CARD_MIN_W;
+  return { ...picked, left, right, inner, card };
+}
+
+function bandHidden(fromCol: number, toCol: number, rows: number, colsNeeded: number, total: number) {
+  let count = 0;
+  for (let col = fromCol; col < toCol; col += 1) {
+    for (let row = 0; row < rows; row += 1) {
+      if (row * colsNeeded + col < total) count += 1;
+    }
+  }
+  return count;
+}
+
+function shiftHex(hex: string, toward: string, amount: number) {
+  const parse = (value: string) => {
+    const match = /^#?([0-9a-f]{6})$/i.exec(value.trim());
+    if (!match) return null;
+    const n = parseInt(match[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const from = parse(hex);
+  const to = parse(toward);
+  if (!from || !to) return hex;
+  return `#${from
+    .map((channel, index) => Math.round(channel + (to[index] - channel) * amount).toString(16).padStart(2, '0'))
+    .join('')}`;
 }
 
 function headerWindow(height: number, offset: number, total: number) {
@@ -939,12 +1004,16 @@ export function BoardWidgets(props: {
   const [settingsId, setSettingsId] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  const stripInnerRef = useRef<HTMLDivElement>(null);
   const [stripBox, setStripBox] = useState({ w: 0, h: 0 });
   const [slideX, setSlideX] = useState(0);
   const [slideY, setSlideY] = useState(0);
   const [focus, setFocus] = useState<{ id: string; center: boolean } | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [drag, setDrag] = useState<WidgetDrag | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const dragRef = useRef<WidgetDrag | null>(null);
+  const dropIndexRef = useRef<number | null>(null);
+  const dragMovedRef = useRef(false);
   const [epicQuery, setEpicQuery] = useState('');
   const [epicOpen, setEpicOpen] = useState(false);
   const [epicShown, setEpicShown] = useState(EPIC_PAGE);
@@ -1139,6 +1208,20 @@ export function BoardWidgets(props: {
     setSlideY(0);
   }, [props.fill, unlocked]);
 
+  useEffect(() => {
+    if (!drag) return;
+    const onMove = (event: PointerEvent) => moveDrag(event);
+    const onUp = (event: PointerEvent) => endDrag(event);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [drag]);
+
   useLayoutEffect(() => {
     if (!focus || wide || settingsItem) return;
     const node = stripRef.current;
@@ -1152,14 +1235,16 @@ export function BoardWidgets(props: {
       return;
     }
     if (props.fill) {
-      let win = fillWindow(width, height, 0, visible.length);
-      const rowOf = (cols: number) => Math.floor(index / Math.max(1, cols));
-      let totalRows = Math.max(1, Math.ceil(visible.length / Math.max(1, win.cols)));
-      let next = focus.center ? centerOffset(rowOf(win.cols), totalRows, win.rows) : revealOffset(rowOf(win.cols), slideY, totalRows, win.rows);
-      win = fillWindow(width, height, next, visible.length);
-      totalRows = Math.max(1, Math.ceil(visible.length / Math.max(1, win.cols)));
-      next = focus.center ? centerOffset(rowOf(win.cols), totalRows, win.rows) : revealOffset(rowOf(win.cols), slideY, totalRows, win.rows);
-      setSlideY(next);
+      let win = fillBand(width, height, 0, visible.length);
+      const colOf = (colsNeeded: number) => index % Math.max(1, colsNeeded);
+      let next = focus.center
+        ? centerOffset(colOf(win.colsNeeded), win.colsNeeded, win.cols)
+        : revealOffset(colOf(win.colsNeeded), slideX, win.colsNeeded, win.cols);
+      win = fillBand(width, height, next, visible.length);
+      next = focus.center
+        ? centerOffset(colOf(win.colsNeeded), win.colsNeeded, win.cols)
+        : revealOffset(colOf(win.colsNeeded), slideX, win.colsNeeded, win.cols);
+      setSlideX(next);
     } else {
       let fit = rowWindow(width, 0, visible.length).fit;
       let next = focus.center ? centerOffset(index, visible.length, fit) : revealOffset(index, slideX, visible.length, fit);
@@ -1227,21 +1312,70 @@ export function BoardWidgets(props: {
           <span className={`min-w-0 truncate ${prefs.title.trim() ? '' : 'font-medium opacity-70'}`}>{title}</span>
         )}
         <span className="shrink-0 tabular-nums">· {rows.length}</span>
-        <InstantTip text="Настройки виджета" className="ml-auto">
-          <button
-            type="button"
-            aria-pressed={settingsOpen}
-            className={`${iconBtn} ${settingsOpen ? 'bg-white/60' : ''}`}
-            style={{ color }}
-            onClick={(event) => {
-              event.stopPropagation();
-              openSettings(item);
-            }}
-            onDoubleClick={(event) => event.stopPropagation()}
-          >
-            <MoreVerticalIcon className="h-3.5 w-3.5" />
-          </button>
-        </InstantTip>
+        {settingsOpen && !compact ? (
+          <div className="ml-auto flex shrink-0 items-center">
+            {settingsItem?.kind === 'custom' ? (
+              <InstantTip text="Удалить виджет">
+                <button
+                  type="button"
+                  className={iconBtn}
+                  style={{ color: shiftHex(color, '#dc2626', 0.42) }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (settingsItem) deleteWidget(settingsItem.id);
+                  }}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                >
+                  <TrashIcon className="h-3.5 w-3.5" />
+                </button>
+              </InstantTip>
+            ) : null}
+            <InstantTip text="Отменить">
+              <button
+                type="button"
+                className={iconBtn}
+                style={{ color }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  closeSettings();
+                }}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                <XIcon className="h-3.5 w-3.5" />
+              </button>
+            </InstantTip>
+            <InstantTip text="Применить">
+              <button
+                type="button"
+                className={iconBtn}
+                style={{ color: shiftHex(color, '#16a34a', 0.42) }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  applySettings();
+                }}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                <CheckIcon className="h-3.5 w-3.5" />
+              </button>
+            </InstantTip>
+          </div>
+        ) : (
+          <InstantTip text="Настройки виджета" className="ml-auto">
+            <button
+              type="button"
+              aria-pressed={settingsOpen}
+              className={`${iconBtn} ${settingsOpen ? 'bg-white/60' : ''}`}
+              style={{ color }}
+              onClick={(event) => {
+                event.stopPropagation();
+                openSettings(item);
+              }}
+              onDoubleClick={(event) => event.stopPropagation()}
+            >
+              <MoreVerticalIcon className="h-3.5 w-3.5" />
+            </button>
+          </InstantTip>
+        )}
       </header>
     );
   }
@@ -1251,7 +1385,7 @@ export function BoardWidgets(props: {
     if (settingsId === item.id) {
       return (
         <div className="@container flex min-h-0 flex-1 flex-col bg-slate-50 text-[11px] text-slate-700">
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          <div className="max-h-[52%] min-h-0 shrink-0 overflow-y-auto px-2 py-2">
             {titleError ? <div className="mb-1.5 text-[10px] text-red-600">{titleError}</div> : null}
             <div className="flex flex-col gap-3.5">
             <div className="flex items-center justify-between gap-3">
@@ -1528,51 +1662,29 @@ export function BoardWidgets(props: {
             </div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-100 bg-white px-2 py-1">
-            {settingsItem?.kind === 'custom' ? (
-              <button
-                type="button"
-                className="h-6 rounded px-2 text-red-600 hover:bg-red-50"
-                onClick={() => settingsItem && deleteWidget(settingsItem.id)}
-              >
-                Удалить
-              </button>
-            ) : (
-              <span />
-            )}
-            <div className="flex gap-1">
-              <button
-                type="button"
-                className="h-6 rounded px-2 text-slate-600 hover:bg-slate-100"
-                onClick={() => closeSettings()}
-              >
-                Отменить
-              </button>
-              <button
-                type="button"
-                className="h-6 rounded bg-sky-700 px-2 text-white hover:bg-sky-800"
-                onClick={applySettings}
-              >
-                Применить
-              </button>
-            </div>
+          <div className="flex min-h-0 flex-1 flex-col border-t border-slate-200 bg-white">
+            <div className="shrink-0 px-2 pt-1.5 text-[10px] font-medium text-slate-400">В выборке · {rows.length}</div>
+            {renderIssueList(item, rows, draft.color, false)}
           </div>
         </div>
       );
     }
+    return renderIssueList(item, rows, item.prefs.color, true);
+  }
+
+  function renderIssueList(item: WidgetItem, rows: WidgetIssue[], color: string, paged: boolean) {
     if (rows.length === 0) {
       return <div className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-slate-400">Чисто</div>;
     }
     const limit = snapLimit(item.prefs.limit);
-    const pageCount = Math.max(1, Math.ceil(rows.length / limit));
-    const page = Math.min(widgetPage[item.id] || 0, pageCount - 1);
-    const pageRows = rows.slice(page * limit, page * limit + limit);
-    const canPage = rows.length > limit;
+    const pageCount = paged ? Math.max(1, Math.ceil(rows.length / limit)) : 1;
+    const page = paged ? Math.min(widgetPage[item.id] || 0, pageCount - 1) : 0;
+    const pageRows = paged ? rows.slice(page * limit, page * limit + limit) : rows;
+    const canPage = paged && rows.length > limit;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
       <ul className="min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
         {pageRows.map((issue) => {
-          const color = item.prefs.color;
           const hovered = hoverIssue === issue.key;
           const crosshair = hovered ? (linkHover ? hexTint(color, 0.42) : color) : '#94a3b8';
           return (
@@ -1626,13 +1738,13 @@ export function BoardWidgets(props: {
       {canPage ? (
         <div
           className="@container flex h-6 shrink-0 items-center justify-between border-t px-1"
-          style={{ borderColor: hexTint(item.prefs.color, 0.28), background: hexTint(item.prefs.color, 0.08) }}
+          style={{ borderColor: hexTint(color, 0.28), background: hexTint(color, 0.08) }}
         >
           <button
             type="button"
             disabled={page <= 0}
             className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
-            style={{ color: darkenHex(item.prefs.color, 0.35) }}
+            style={{ color: darkenHex(color, 0.35) }}
             onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page - 1 }))}
           >
             <ChevronLeftIcon className="h-3.5 w-3.5" />
@@ -1644,7 +1756,7 @@ export function BoardWidgets(props: {
             type="button"
             disabled={page >= pageCount - 1}
             className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-white/70 disabled:hover:bg-transparent"
-            style={{ color: darkenHex(item.prefs.color, 0.35) }}
+            style={{ color: darkenHex(color, 0.35) }}
             onClick={() => setWidgetPage((prev) => ({ ...prev, [item.id]: page + 1 }))}
           >
             <ChevronRightIcon className="h-3.5 w-3.5" />
@@ -1655,41 +1767,43 @@ export function BoardWidgets(props: {
     );
   }
 
-  function renderCard(item: WidgetItem, className: string, index: number) {
+  function renderCard(item: WidgetItem, className: string, index: number, overlay = false) {
     const settingsOpen = settingsId === item.id;
     const color = settingsOpen ? draft.color : item.prefs.color;
     const canDrag = unlocked && !settingsItem && !wide;
+    const dragging = drag?.id === item.id && drag.moved;
+    const host = overlay ? stripInnerRef.current?.getBoundingClientRect() : null;
     return (
       <section
         key={item.id}
-        draggable={canDrag}
-        onDragStart={() => {
-          if (!canDrag) return;
-          setDragId(item.id);
-          setDropIndex(index);
-        }}
-        onDragOver={(event) => {
-          if (!canDrag || !dragId) return;
+        data-widget-id={item.id}
+        onPointerDown={(event) => beginDrag(event, item, index)}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onClickCapture={(event) => {
+          if (!dragMovedRef.current) return;
           event.preventDefault();
-          const box = event.currentTarget.getBoundingClientRect();
-          const before = event.clientX < box.left + box.width / 2;
-          setDropIndex(before ? index : index + 1);
+          event.stopPropagation();
+          dragMovedRef.current = false;
         }}
-        onDrop={(event) => {
-          if (!canDrag || !dragId || dropIndex == null) return;
-          event.preventDefault();
-          moveTo(dragId, dropIndex);
-          setDragId(null);
-          setDropIndex(null);
+        className={`@container relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
+          canDrag ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+        } ${item.hidden && !dragging ? 'opacity-60' : ''} ${dragging ? 'z-30 opacity-[0.45]' : ''}`}
+        style={{
+          borderColor: color,
+          touchAction: canDrag ? 'none' : undefined,
+          ...(overlay && drag
+            ? {
+                position: 'absolute',
+                left: drag.originLeft - (host?.left ?? drag.originLeft),
+                top: drag.originTop - (host?.top ?? drag.originTop),
+                width: drag.cardW,
+                height: drag.cardH,
+                transform: `translate(${drag.x}px, ${drag.y}px)`,
+              }
+            : null),
         }}
-        onDragEnd={() => {
-          setDragId(null);
-          setDropIndex(null);
-        }}
-        className={`@container flex min-h-0 min-w-0 flex-col overflow-hidden rounded border bg-white shadow-[0_1px_4px_rgba(15,23,42,0.16)] ${className} ${
-          item.hidden ? 'border-dashed opacity-60' : ''
-        } ${dragId === item.id ? 'opacity-60' : ''}`}
-        style={{ borderColor: color }}
       >
         {renderHeader(item, false)}
         {renderBody(item)}
@@ -1698,23 +1812,205 @@ export function BoardWidgets(props: {
   }
 
   const rowSlide = rowWindow(stripBox.w, slideX, shown.length);
-  const fillSlide = fillWindow(stripBox.w, stripBox.h, slideY, shown.length);
+  const fillSlide = fillBand(stripBox.w, stripBox.h, slideX, shown.length);
   const headerSlide = headerWindow(stripBox.h, slideY, visible.length);
   const rowOffset = clampOffset(slideX, shown.length, rowSlide.fit);
-  const fillRowsTotal = Math.max(1, Math.ceil(shown.length / Math.max(1, fillSlide.cols)));
-  const fillOffset = clampOffset(slideY, fillRowsTotal, fillSlide.rows);
+  const fillOffset = clampOffset(slideX, fillSlide.colsNeeded, fillSlide.cols);
   const headerOffset = clampOffset(slideY, visible.length, headerSlide.fit);
+  const dragFrom = drag?.moved ? shown.findIndex((item) => item.id === drag.id) : -1;
+  const draggedItem = dragFrom >= 0 ? shown[dragFrom] : null;
+  const placeholderAt =
+    dragFrom >= 0 ? ((dropIndex ?? dragFrom) > dragFrom ? (dropIndex ?? dragFrom) - 1 : (dropIndex ?? dragFrom)) : -1;
+  const stripItems = draggedItem ? shown.filter((item) => item.id !== draggedItem.id) : shown;
 
-  function dropActive(index: number) {
-    if (!unlocked || settingsItem || !dragId || dropIndex !== index) return false;
-    const from = shown.findIndex((item) => item.id === dragId);
-    return from >= 0 && dropIndex !== from && dropIndex !== from + 1;
+  function renderStripSlots(fill: boolean) {
+    const nodes = [];
+    let itemAt = 0;
+    for (let slot = 0; slot < shown.length; slot += 1) {
+      if (slot === placeholderAt) {
+        nodes.push(
+          <div
+            key="drop-slot"
+            data-slot-index={slot}
+            className={`rounded border-2 border-dashed border-sky-500 ${fill ? 'min-h-0' : 'h-full shrink-0'}`}
+            style={fill ? undefined : { width: rowSlide.card }}
+          />,
+        );
+        continue;
+      }
+      const item = stripItems[itemAt];
+      itemAt += 1;
+      if (!item) continue;
+      nodes.push(
+        <div
+          key={item.id}
+          data-slot-index={slot}
+          className={fill ? 'relative min-h-0' : 'relative h-full shrink-0'}
+          style={fill ? undefined : { width: rowSlide.card }}
+        >
+          {renderCard(item, fill ? 'h-full min-h-0' : 'h-full', slot)}
+        </div>,
+      );
+    }
+    return nodes;
+  }
+
+  function writeDrag(next: WidgetDrag | null) {
+    dragRef.current = next;
+    setDrag(next);
+  }
+
+  function writeDrop(next: number | null) {
+    dropIndexRef.current = next;
+    setDropIndex(next);
+  }
+
+  function slotBoxes() {
+    const root = stripInnerRef.current;
+    if (!root) return [];
+    return [...root.querySelectorAll<HTMLElement>('[data-slot-index]')].map((node) => {
+      const box = node.getBoundingClientRect();
+      return {
+        index: Number(node.dataset.slotIndex),
+        left: box.left,
+        top: box.top,
+        width: box.width,
+        height: box.height,
+      };
+    });
+  }
+
+  function dropFromDrag(current: WidgetDrag) {
+    const boxes = slotBoxes();
+    if (boxes.length === 0) return current.index;
+    const cx = current.originLeft + current.cardW / 2 + current.x;
+    const cy = current.originTop + current.cardH / 2 + current.y;
+    let best = boxes[0];
+    let bestDist = Infinity;
+    for (const box of boxes) {
+      const dx = cx - (box.left + box.width / 2);
+      const dy = cy - (box.top + box.height / 2);
+      const dist = dx * dx + dy * dy;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = box;
+      }
+    }
+    return best.index >= current.index ? best.index + 1 : best.index;
+  }
+
+  function beginDrag(event: ReactPointerEvent<HTMLElement>, item: WidgetItem, index: number) {
+    if (!unlocked || settingsItem || wide || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest('button, a, input, textarea')) return;
+    const card = event.currentTarget.getBoundingClientRect();
+    const strip = stripRef.current?.getBoundingClientRect();
+    if (!strip) return;
+    const rows = props.fill ? fillSlide.rows : 1;
+    const cols = props.fill ? fillSlide.colsNeeded : Math.max(1, shown.length);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    writeDrop(index);
+    writeDrag({
+      id: item.id,
+      index,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: 0,
+      y: 0,
+      phase: null,
+      phaseX: event.clientX,
+      phaseY: event.clientY,
+      frozenX: 0,
+      frozenY: 0,
+      rows,
+      cols,
+      originRow: Math.floor(index / cols),
+      originCol: index % cols,
+      originLeft: card.left,
+      originTop: card.top,
+      cardW: card.width,
+      cardH: card.height,
+      minX: strip.left - card.left,
+      maxX: strip.right - card.right,
+      minY: strip.top - card.top,
+      maxY: strip.bottom - card.bottom,
+      moved: false,
+    });
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLElement> | PointerEvent) {
+    const current = dragRef.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    const dx = event.clientX - current.startX;
+    const dy = event.clientY - current.startY;
+    if (!current.moved && Math.hypot(dx, dy) < DRAG_START_PX) return;
+    let phase = current.phase;
+    let phaseX = current.phaseX;
+    let phaseY = current.phaseY;
+    let frozenX = current.frozenX;
+    let frozenY = current.frozenY;
+    if (!phase) {
+      phase = current.rows <= 1 || Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      phaseX = current.startX;
+      phaseY = current.startY;
+    }
+    const switchX = 44;
+    const switchY = 44;
+    let x = phase === 'x' ? Math.max(current.minX, Math.min(current.maxX, frozenX + (event.clientX - phaseX))) : frozenX;
+    let y = phase === 'y' ? Math.max(current.minY, Math.min(current.maxY, frozenY + (event.clientY - phaseY))) : frozenY;
+    const colStep = current.cardW + WIDGET_GAP;
+    const rowStep = current.cardH + WIDGET_GAP;
+    const visualCol = current.originCol + Math.round(x / Math.max(1, colStep));
+    const visualRow = current.originRow + Math.round(y / Math.max(1, rowStep));
+    if (current.rows > 1 && phase === 'x') {
+      const shift = event.clientY - phaseY;
+      const dir = shift < 0 ? -1 : 1;
+      if (Math.abs(shift) >= switchY && visualRow + dir >= 0 && visualRow + dir < current.rows) {
+        frozenX = x;
+        frozenY = y;
+        phase = 'y';
+        phaseX = event.clientX;
+        phaseY = phaseY + dir * switchY;
+        y = Math.max(current.minY, Math.min(current.maxY, frozenY + (event.clientY - phaseY)));
+      }
+    } else if (current.rows > 1 && phase === 'y') {
+      const shift = event.clientX - phaseX;
+      const dir = shift < 0 ? -1 : 1;
+      if (Math.abs(shift) >= switchX && visualCol + dir >= 0 && visualCol + dir < current.cols) {
+        frozenX = x;
+        frozenY = y;
+        phase = 'x';
+        phaseY = event.clientY;
+        phaseX = phaseX + dir * switchX;
+        x = Math.max(current.minX, Math.min(current.maxX, frozenX + (event.clientX - phaseX)));
+      }
+    }
+    const next = { ...current, x, y, phase, phaseX, phaseY, frozenX, frozenY, moved: true };
+    writeDrag(next);
+    writeDrop(dropFromDrag(next));
+  }
+
+  function endDrag(event: ReactPointerEvent<HTMLElement> | PointerEvent) {
+    const current = dragRef.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    if (current.moved) {
+      dragMovedRef.current = true;
+      const target = dropIndexRef.current;
+      if (target != null) moveTo(current.id, target);
+    }
+    writeDrag(null);
+    writeDrop(null);
+    const node = event.currentTarget;
+    if (node instanceof HTMLElement && node.hasPointerCapture(event.pointerId)) {
+      node.releasePointerCapture(event.pointerId);
+    }
   }
 
   function onFillWheel(event: WheelEvent<HTMLDivElement>) {
-    if (fillRowsTotal <= fillSlide.rows) return;
+    if (fillSlide.colsNeeded <= fillSlide.cols) return;
     event.preventDefault();
-    setSlideY((current) => clampOffset(current + (event.deltaY > 0 ? 1 : -1), fillRowsTotal, fillSlide.rows));
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    setSlideX((current) => clampOffset(current + (delta > 0 ? 1 : -1), fillSlide.colsNeeded, fillSlide.cols));
   }
 
   function onHeaderWheel(event: WheelEvent<HTMLDivElement>) {
@@ -1807,43 +2103,36 @@ export function BoardWidgets(props: {
           ) : settingsItem ? (
             renderCard(settingsItem, 'min-h-0 flex-1', 0)
           ) : props.fill ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2" onWheel={onFillWheel}>
+            <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden" onWheel={onFillWheel}>
               {fillSlide.left ? (
                 <SlideRail
-                  axis="y"
+                  axis="x"
                   dir="prev"
-                  count={fillOffset * fillSlide.cols}
-                  onClick={() => setSlideY((current) => clampOffset(current - 1, fillRowsTotal, fillSlide.rows))}
+                  count={bandHidden(0, fillOffset, fillSlide.rows, fillSlide.colsNeeded, shown.length)}
+                  onClick={() => setSlideX((current) => clampOffset(current - 1, fillSlide.colsNeeded, fillSlide.cols))}
                 />
               ) : null}
-              <div
-                className="grid min-h-0 min-w-0 flex-1 gap-2 overflow-visible"
-                style={{
-                  gridTemplateColumns: `repeat(${fillSlide.cols}, minmax(0, 1fr))`,
-                  gridTemplateRows: `repeat(${fillSlide.rows}, minmax(${WIDGET_CARD_MIN_H}px, 1fr))`,
-                }}
-              >
-                {shown.slice(fillOffset * fillSlide.cols, (fillOffset + fillSlide.rows) * fillSlide.cols).map((item, index, slice) => {
-                  const absolute = fillOffset * fillSlide.cols + index;
-                  return (
-                    <div key={item.id} className="relative min-h-0">
-                      {dropActive(absolute) ? (
-                        <div className={`absolute top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500 ${absolute === 0 ? 'left-0' : '-left-1'}`} />
-                      ) : null}
-                      {index === slice.length - 1 && dropActive(absolute + 1) ? (
-                        <div className="absolute right-0 top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500" />
-                      ) : null}
-                      {renderCard(item, 'h-full min-h-0', absolute)}
-                    </div>
-                  );
-                })}
+              <div ref={stripInnerRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+                <div
+                  className="grid h-full gap-2"
+                  style={{
+                    gridTemplateColumns: `repeat(${fillSlide.colsNeeded}, ${fillSlide.card}px)`,
+                    gridTemplateRows: `repeat(${fillSlide.rows}, minmax(0, 1fr))`,
+                    width: fillSlide.colsNeeded * fillSlide.card + Math.max(0, fillSlide.colsNeeded - 1) * WIDGET_GAP,
+                    transform: `translateX(-${fillOffset * (fillSlide.card + WIDGET_GAP)}px)`,
+                    transition: drag?.moved ? undefined : `transform ${SLIDE_MS}ms ease`,
+                  }}
+                >
+                  {renderStripSlots(true)}
+                </div>
+                {draggedItem ? renderCard(draggedItem, '', dragFrom, true) : null}
               </div>
               {fillSlide.right ? (
                 <SlideRail
-                  axis="y"
+                  axis="x"
                   dir="next"
-                  count={Math.max(0, shown.length - (fillOffset + fillSlide.rows) * fillSlide.cols)}
-                  onClick={() => setSlideY((current) => clampOffset(current + 1, fillRowsTotal, fillSlide.rows))}
+                  count={bandHidden(fillOffset + fillSlide.cols, fillSlide.colsNeeded, fillSlide.rows, fillSlide.colsNeeded, shown.length)}
+                  onClick={() => setSlideX((current) => clampOffset(current + 1, fillSlide.colsNeeded, fillSlide.cols))}
                 />
               ) : null}
             </div>
@@ -1857,7 +2146,7 @@ export function BoardWidgets(props: {
                   onClick={() => setSlideX((current) => clampOffset(current - 1, shown.length, rowSlide.fit))}
                 />
               ) : null}
-              <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+              <div ref={stripInnerRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
                 <div
                   className="flex h-full gap-2"
                   style={{
@@ -1865,18 +2154,9 @@ export function BoardWidgets(props: {
                     transition: `transform ${SLIDE_MS}ms ease`,
                   }}
                 >
-                  {shown.map((item, index) => (
-                    <div key={item.id} className="relative h-full shrink-0" style={{ width: rowSlide.card }}>
-                      {dropActive(index) ? (
-                        <div className={`absolute top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500 ${index === 0 ? 'left-0' : '-left-1'}`} />
-                      ) : null}
-                      {index === shown.length - 1 && dropActive(shown.length) ? (
-                        <div className="absolute right-0 top-0 bottom-0 z-10 w-0.5 rounded bg-sky-500" />
-                      ) : null}
-                      {renderCard(item, 'h-full', index)}
-                    </div>
-                  ))}
+                  {renderStripSlots(false)}
                 </div>
+                {draggedItem ? renderCard(draggedItem, '', dragFrom, true) : null}
               </div>
               {rowSlide.right ? (
                 <SlideRail
