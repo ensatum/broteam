@@ -694,7 +694,7 @@ function StepSlider<T extends string>(props: {
   const start = props.steps[0]?.color || fill;
   const markShift = (item: number) => (item === 0 ? '0' : item === count - 1 ? '-100%' : '-50%');
   return (
-    <div className="rounded border border-slate-200 px-1.5 py-1">
+    <div className="rounded border border-slate-200 bg-white px-1.5 py-1">
       <div className="flex items-baseline gap-1 text-[11px] leading-none">
         <span className="text-slate-500">{props.label}:</span>
         <span className="font-semibold" style={{ color: fill }}>
@@ -1196,7 +1196,11 @@ export function BoardWidgets(props: {
       >
         {settingsOpen && !compact ? (
           <>
-            <span onDoubleClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>
+            <span
+              className="inline-flex h-5 shrink-0 items-center"
+              onDoubleClick={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
               <ColorField
                 size="xs"
                 placement="below"
@@ -1206,7 +1210,7 @@ export function BoardWidgets(props: {
             </span>
             <input
               type="text"
-              className="h-5 min-w-0 flex-1 rounded border border-white/70 bg-white/80 px-1.5 text-sm font-semibold"
+              className="h-5 w-1/2 min-w-0 shrink-0 rounded border border-slate-300 bg-white px-1.5 text-sm font-semibold"
               style={{ color: headerText }}
               maxLength={TITLE_MAX}
               placeholder="Заголовок"
@@ -1249,7 +1253,8 @@ export function BoardWidgets(props: {
         <div className="@container flex min-h-0 flex-1 flex-col bg-slate-50 text-[11px] text-slate-700">
           <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {titleError ? <div className="mb-1.5 text-[10px] text-red-600">{titleError}</div> : null}
-            <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2.5 @min-[36rem]:grid-cols-3 @min-[56rem]:grid-cols-4">
+            <div className="flex flex-col gap-3.5">
+            <div className="flex items-center justify-between gap-3">
               <label className="flex h-6 items-center gap-1.5 text-slate-600">
                 <input
                   type="checkbox"
@@ -1266,7 +1271,7 @@ export function BoardWidgets(props: {
               </label>
               <div className="flex h-6 items-center gap-1.5">
                 <span className="shrink-0 text-slate-500">Задач</span>
-                <div className="flex h-6 min-w-0 flex-1 overflow-hidden rounded border border-slate-200">
+                <div className="flex h-6 w-36 overflow-hidden rounded border border-slate-200 bg-white">
                   {LIMIT_STEPS.map((step) => {
                     const active = snapLimit(draft.limit) === step;
                     return (
@@ -1283,11 +1288,13 @@ export function BoardWidgets(props: {
                   })}
                 </div>
               </div>
+            </div>
+            <div className="grid grid-cols-2 items-start gap-x-3">
               <div>
                 <button
                   ref={statusInputRef}
                   type="button"
-                  className="flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
+                  className="flex h-6 w-full items-center rounded border border-slate-200 bg-white px-1.5 text-left text-[11px] text-slate-500"
                   onClick={() => setStatusOpen((open) => !open)}
                 >
                   Тип статуса
@@ -1339,7 +1346,7 @@ export function BoardWidgets(props: {
                 <button
                   ref={sortInputRef}
                   type="button"
-                  className="flex h-6 w-full items-center rounded border border-slate-200 px-1.5 text-left text-[11px] text-slate-500"
+                  className="flex h-6 w-full items-center rounded border border-slate-200 bg-white px-1.5 text-left text-[11px] text-slate-500"
                   onClick={() => setSortOpen((open) => !open)}
                 >
                   Сортировка
@@ -1427,11 +1434,11 @@ export function BoardWidgets(props: {
                 </div>
               </div>
             </div>
-            <div className="mt-2">
+            <div>
               <input
                 ref={epicInputRef}
                 type="text"
-                className="h-6 w-full rounded border border-slate-200 px-1.5"
+                className="h-6 w-full rounded border border-slate-200 bg-white px-1.5"
                 maxLength={TITLE_MAX}
                 placeholder="Эпик"
                 value={epicQuery}
@@ -1505,7 +1512,7 @@ export function BoardWidgets(props: {
                 </div>
               )}
             </div>
-            <div className="mt-2 grid grid-cols-2 items-start gap-x-3">
+            <div className="grid grid-cols-2 items-start gap-x-3">
               <StepSlider
                 label="Приоритет"
                 steps={PRIORITY_STEPS}
@@ -1518,6 +1525,7 @@ export function BoardWidgets(props: {
                 value={draft.deadlineStep}
                 onChange={(deadlineStep) => setDraft((prev) => ({ ...prev, deadlineStep }))}
               />
+            </div>
             </div>
           </div>
           <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-100 bg-white px-2 py-1">
