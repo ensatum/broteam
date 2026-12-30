@@ -33,6 +33,11 @@ if ! node scripts/changelog.mjs check; then
   exit 1
 fi
 
+# shellcheck source=scripts/board-pack-prompt.sh
+source "${root}/scripts/board-pack-prompt.sh"
+trap board_pack_cleanup EXIT
+seal_board_pack optional
+
 current_tag="$(node scripts/version-lib.mjs tag)"
 if git rev-parse -q --verify "refs/tags/${current_tag}" >/dev/null \
   || git ls-remote --exit-code origin "refs/tags/${current_tag}" >/dev/null; then

@@ -47,6 +47,11 @@ if [[ -n "$(node scripts/changelog.mjs forecast)" ]]; then
   exit 1
 fi
 
+# shellcheck source=scripts/board-pack-prompt.sh
+source "${root}/scripts/board-pack-prompt.sh"
+trap board_pack_cleanup EXIT
+seal_board_pack required
+
 notes="$(node scripts/changelog.mjs release "$tag")"
 git add -- "changelog/${tag}.md"
 if git diff --cached --quiet; then
@@ -65,27 +70,7 @@ git merge --ff-only develop || {
   exit 1
 }
 
-cleanup_pack() {
-  rm -f "$root/build/board-pack.bin"
-  unset BOARD_PACK_FILE || true
-}
-trap cleanup_pack EXIT
-
 echo "Release ${tag} (${version})"
-if [[ ! -t 0 ]]; then
-  echo "Ключ пакета досок нужно ввести в терминале." >&2
-  exit 1
-fi
-read -r -s -p "Ключ пакета досок: " pack_key
-echo
-if [[ ! "${pack_key}" =~ ^[A-Za-z0-9_-]{32}$ ]]; then
-  unset pack_key
-  echo "Ключ пакета досок: 32 символа A-Za-z0-9_-." >&2
-  exit 1
-fi
-printf '%s' "$pack_key" | node scripts/seal-board-pack.mjs
-unset pack_key
-export BOARD_PACK_FILE="$root/build/board-pack.bin"
 export TMPDIR="$(node scripts/pack-tmp.mjs)"
 npm run build
 
